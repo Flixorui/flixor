@@ -7,6 +7,7 @@
     "runtimeVersion": "0.1.8",
     "orientation": "default",
     "userInterfaceStyle": "dark",
+    "icon": "./assets/icons/icon.png",
     "updates": {
       "enabled": true,
       "checkAutomatically": "NEVER",
@@ -19,7 +20,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "xyz.flixor.mobile",
-      "icon": "./assets/icons/ios-light.png",
+      "icon": "./assets/icons/FlixorIcon.icon",
       "jsEngine": "hermes",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
@@ -33,8 +34,8 @@
       "jsEngine": "hermes",
       "adaptiveIcon": {
         "foregroundImage": "./assets/icons/adaptive-icon.png",
-        "monochromeImage": "./assets/icons/adaptive-icon.png",
-        "backgroundColor": "#000000"
+        "monochromeImage": "./assets/icons/adaptive-monochrome.png",
+        "backgroundColor": "#121212"
       }
     },
     "extra": {
