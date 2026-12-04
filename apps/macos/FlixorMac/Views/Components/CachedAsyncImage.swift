@@ -23,7 +23,10 @@ struct CachedAsyncImage<Placeholder: View>: View {
     @State private var image: NSImage?
     @State private var isLoading = false
     @State private var error: Error?
+    /// Set when the card scrolls out of a lazy stack or its page is covered by a push.
+    @State private var isOffScreen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.artworkSuspended) private var artworkSuspended
 
     init(
         url: URL?,
@@ -43,12 +46,30 @@ struct CachedAsyncImage<Placeholder: View>: View {
         _image = State(initialValue: url.flatMap { ImageCache.shared.memoryImage(url: $0, maxPixelSize: maxPixelSize) })
     }
 
+    /// Off screen, or in a tab that has been hidden for a while: the card lets go of
+    /// its image, so only the cache (capped) keeps decoded artwork alive. Without
+    /// this every card ever shown kept its own bitmap and layer for the app's life.
+    private var isActive: Bool { !isOffScreen && !artworkSuspended }
+
+    /// The image to draw. When a card comes back, the cached copy shows in that
+    /// same frame, before the load task has run.
+    private var shownImage: NSImage? {
+        guard isActive else { return nil }
+        if let image { return image }
+        return url.flatMap { ImageCache.shared.memoryImage(url: $0, maxPixelSize: maxPixelSize) }
+    }
+
     var body: some View {
         Group {
-            if let image = image {
+            if let image = shownImage {
                 Image(nsImage: image)
                     .resizable()
                     .aspectRatio(aspectRatio, contentMode: contentMode)
+                    // Artwork is decorative; cards carry their own labels. Left in the
+                    // accessibility tree, SwiftUI's cached accessibility nodes kept
+                    // bitmaps alive after the card had let go of them, whenever an
+                    // accessibility client (dictation, automation) was reading the app.
+                    .accessibilityHidden(true)
                     .transition(.opacity)
             } else if isLoading {
                 placeholder()
@@ -61,8 +82,19 @@ struct CachedAsyncImage<Placeholder: View>: View {
                     .aspectRatio(aspectRatio, contentMode: contentMode)
             }
         }
+        .onAppear { isOffScreen = false }
+        .onDisappear {
+            // Released here: SwiftUI cancels .task on disappear and doesn't run it
+            // again until the card is back, so the task can't do it.
+            isOffScreen = true
+            image = nil
+        }
         // A new size bucket (the card grew) loads a larger decode too.
-        .task(id: LoadKey(url: url, bucket: ImageCache.sizeBucket(for: maxPixelSize))) {
+        .task(id: LoadKey(url: url, bucket: ImageCache.sizeBucket(for: maxPixelSize), isActive: isActive)) {
+            guard isActive else {
+                image = nil
+                return
+            }
             await loadImage()
         }
     }
@@ -70,6 +102,7 @@ struct CachedAsyncImage<Placeholder: View>: View {
     private struct LoadKey: Equatable {
         let url: URL?
         let bucket: Int
+        let isActive: Bool
     }
 
     private var errorView: some View {
@@ -205,6 +238,7 @@ final class ImageCache: @unchecked Sendable {
     private let trimLock = NSLock()
     private var bytesSinceTrim = 0
     private var isTrimming = false
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
 
     /// Images get their own connection pool, so they never queue behind API calls.
     private let session: URLSession = {
@@ -231,13 +265,25 @@ final class ImageCache: @unchecked Sendable {
 
     private init() {
         // Cards decode at their own size, so a few hundred MB covers a full Home screen.
+        // Cost counts an image's Core Animation copy too (see store).
         memory.countLimit = 4000
-        memory.totalCostLimit = Int(min(400_000_000, ProcessInfo.processInfo.physicalMemory / 8))
+        // 256 MB now that cost is honest (it used to count a quarter of the real size).
+        memory.totalCostLimit = Int(min(256_000_000, ProcessInfo.processInfo.physicalMemory / 16))
 
         diskQueue.async { [self] in
             removeLegacyDiskCache()
             trimDiskCache()
         }
+
+        // When macOS runs short of memory, drop the decoded copies (on-screen cards
+        // keep theirs) and let hidden tabs release their artwork right away.
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { [weak self] in
+            self?.memory.removeAllObjects()
+            NotificationCenter.default.post(name: .artworkMemoryPressure, object: nil)
+        }
+        source.activate()
+        memoryPressureSource = source
     }
 
     /// Longest side, in pixels, an image needs to fill a frame of `width` x `height`
@@ -395,7 +441,13 @@ final class ImageCache: @unchecked Sendable {
     }
 
     private func store(_ image: NSImage, url: URL, bucket: Int) {
-        let cost = image.representations.first.map { $0.pixelsWide * $0.pixelsHigh * 4 } ?? 0
+        // Real pixels: the image rep reports twice the size (the 2x backing scale).
+        // Counted twice: once drawn, Core Animation keeps its own copy of the image (a
+        // CoreAnimation region the same size) for as long as the image is alive, so
+        // counting only the bitmap let the cache hold twice its limit.
+        let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil).map { $0.width * $0.height }
+            ?? Int(image.size.width * image.size.height)
+        let cost = pixels * 4 * 2
         memory.setObject(image, forKey: Self.memoryKey(url, bucket: bucket), cost: cost)
     }
 
@@ -761,3 +813,58 @@ extension CachedAsyncImage where Placeholder == Color {
     .cornerRadius(DS.Radius.r8)
 }
 #endif
+
+// MARK: - Releasing artwork in hidden tabs
+
+extension Notification.Name {
+    /// Posted by ImageCache when macOS reports memory pressure.
+    static let artworkMemoryPressure = Notification.Name("artworkMemoryPressure")
+}
+
+private struct ArtworkSuspendedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// True in a tab that has been hidden for a while: its CachedAsyncImages let go
+    /// of their images and pick them up again from the cache when it is shown.
+    var artworkSuspended: Bool {
+        get { self[ArtworkSuspendedKey.self] }
+        set { self[ArtworkSuspendedKey.self] = newValue }
+    }
+}
+
+/// Hidden tabs stay alive (opacity 0) so switching back is instant, but without this
+/// they kept every image they had shown, and its layer, for as long as the app ran.
+private struct ReleasesArtworkWhenHidden: ViewModifier {
+    let isHidden: Bool
+    /// A quick look at another tab and back keeps everything as it was.
+    static let delay: Duration = .seconds(20)
+
+    @State private var hiddenLongEnough = false
+
+    func body(content: Content) -> some View {
+        content
+            // Showing the tab clears this in the same frame; the delay only applies to hiding.
+            .environment(\.artworkSuspended, isHidden && hiddenLongEnough)
+            .task(id: isHidden) {
+                guard isHidden else {
+                    hiddenLongEnough = false
+                    return
+                }
+                try? await Task.sleep(for: Self.delay)
+                if !Task.isCancelled { hiddenLongEnough = true }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .artworkMemoryPressure)) { _ in
+                if isHidden { hiddenLongEnough = true }
+            }
+    }
+}
+
+extension View {
+    /// For a tab kept alive while hidden: releases its artwork after it has been
+    /// hidden for a while, or at once under memory pressure.
+    func releasesArtworkWhenHidden(_ isHidden: Bool) -> some View {
+        modifier(ReleasesArtworkWhenHidden(isHidden: isHidden))
+    }
+}

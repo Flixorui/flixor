@@ -329,6 +329,7 @@ struct MainView: View {
                 .id(contentRefreshId) // Only changes on profile switch, not tab switch
                 .opacity(mainViewState.selectedTab == .home ? 1 : 0)
                 .zIndex(mainViewState.selectedTab == .home ? 1 : 0)
+                .releasesArtworkWhenHidden(mainViewState.selectedTab != .home)
 
                 // Search Tab
                 if isBuilt(.search) {
@@ -340,6 +341,7 @@ struct MainView: View {
                     .pushAppearance(depth: router.searchPath.count)
                     .opacity(mainViewState.selectedTab == .search ? 1 : 0)
                     .zIndex(mainViewState.selectedTab == .search ? 1 : 0)
+                    .releasesArtworkWhenHidden(mainViewState.selectedTab != .search)
                 }
 
                 // Library Tab - not instantiated without Plex, otherwise its .task would
@@ -353,6 +355,7 @@ struct MainView: View {
                     .pushAppearance(depth: router.libraryPath.count)
                     .opacity(mainViewState.selectedTab == .library ? 1 : 0)
                     .zIndex(mainViewState.selectedTab == .library ? 1 : 0)
+                    .releasesArtworkWhenHidden(mainViewState.selectedTab != .library)
                 }
 
                 // My List Tab
@@ -365,6 +368,7 @@ struct MainView: View {
                     .pushAppearance(depth: router.myListPath.count)
                     .opacity(mainViewState.selectedTab == .myList ? 1 : 0)
                     .zIndex(mainViewState.selectedTab == .myList ? 1 : 0)
+                    .releasesArtworkWhenHidden(mainViewState.selectedTab != .myList)
                 }
 
                 // New & Popular Tab
@@ -377,6 +381,7 @@ struct MainView: View {
                     .pushAppearance(depth: router.newPopularPath.count)
                     .opacity(mainViewState.selectedTab == .newPopular ? 1 : 0)
                     .zIndex(mainViewState.selectedTab == .newPopular ? 1 : 0)
+                    .releasesArtworkWhenHidden(mainViewState.selectedTab != .newPopular)
                 }
 
                 // Downloads Tab
@@ -389,6 +394,7 @@ struct MainView: View {
                     .pushAppearance(depth: router.downloadsPath.count)
                     .opacity(mainViewState.selectedTab == .downloads ? 1 : 0)
                     .zIndex(mainViewState.selectedTab == .downloads ? 1 : 0)
+                    .releasesArtworkWhenHidden(mainViewState.selectedTab != .downloads)
                 }
             }
             // Docked Ask Flixor: pages lay out for the narrower width (they size
