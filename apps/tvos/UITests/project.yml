@@ -1,0 +1,25 @@
+name: FlixorTVUITests
+options:
+  bundleIdPrefix: xyz.flixor
+  deploymentTarget:
+    tvOS: "18.0"
+targets:
+  FlixorTVUITests:
+    type: bundle.ui-testing
+    platform: tvOS
+    sources:
+      - Sources
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: xyz.flixor.tv.uitests
+        SWIFT_VERSION: "5.9"
+        CODE_SIGN_STYLE: Automatic
+schemes:
+  FlixorTVUITests:
+    build:
+      targets:
+        FlixorTVUITests: [test]
+    test:
+      targets:
+        - FlixorTVUITests
