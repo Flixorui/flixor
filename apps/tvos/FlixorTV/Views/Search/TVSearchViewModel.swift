@@ -155,10 +155,11 @@ final class TVSearchViewModel: ObservableObject {
 
             var combined: [SearchResult] = []
             for item in movieResponse.results.prefix(8) {
+                // The poster, which carries the title: the row shows portrait cards (the Mac's rule).
                 let imageURL = ImageService.shared.proxyImageURL(
-                    url: item.backdrop_path.flatMap { "https://image.tmdb.org/t/p/w780\($0)" }
-                ) ?? ImageService.shared.proxyImageURL(
                     url: item.poster_path.flatMap { "https://image.tmdb.org/t/p/w500\($0)" }
+                ) ?? ImageService.shared.proxyImageURL(
+                    url: item.backdrop_path.flatMap { "https://image.tmdb.org/t/p/w780\($0)" }
                 )
 
                 combined.append(
@@ -180,10 +181,11 @@ final class TVSearchViewModel: ObservableObject {
             }
 
             for item in showResponse.results.prefix(8) {
+                // The poster, which carries the title: the row shows portrait cards (the Mac's rule).
                 let imageURL = ImageService.shared.proxyImageURL(
-                    url: item.backdrop_path.flatMap { "https://image.tmdb.org/t/p/w780\($0)" }
-                ) ?? ImageService.shared.proxyImageURL(
                     url: item.poster_path.flatMap { "https://image.tmdb.org/t/p/w500\($0)" }
+                ) ?? ImageService.shared.proxyImageURL(
+                    url: item.backdrop_path.flatMap { "https://image.tmdb.org/t/p/w780\($0)" }
                 )
 
                 combined.append(
@@ -311,6 +313,8 @@ final class TVSearchViewModel: ObservableObject {
             var tmdbFailed = false
 
             await withTaskGroup(of: (items: [SearchResult], failed: Bool).self) { group in
+                // No Plex section in Stremio-only mode (SearchViewModel.enabledSections on the Mac).
+                guard !isStremioOnlyMode else { return }
                 group.addTask { await self.searchPlex(query: trimmed, type: 1) }
                 group.addTask { await self.searchPlex(query: trimmed, type: 2) }
 

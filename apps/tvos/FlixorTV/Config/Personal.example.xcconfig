@@ -1,0 +1,16 @@
+// Copy this file to Personal.xcconfig (same folder) to build the personal
+// edition. Personal.xcconfig is gitignored. Never ship a public build with it.
+//
+// FLIXOR_LIVE_TV: Xtream Live TV mode (US and Indian lineup from xtream-web),
+// the same code as the Mac app's. Its lineup data is not part of the repo: the
+// "Bundle Live TV Lineup" build step copies the file the xtream-web export
+// writes on this Mac (~/Library/Application Support/Flixor/LiveTV/
+// curated-lineup.json) into the app. Set FLIXOR_LIVE_TV_LINEUP to use a file
+// somewhere else.
+
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) FLIXOR_LIVE_TV
+
+// Xtream providers and their channel logos are usually plain http, which App
+// Transport Security blocks. Personal-Info.plist adds the exception; public
+// builds keep FlixorTV/Info.plist without it.
+FLIXOR_INFOPLIST_FILE = FlixorTV/Config/Personal-Info.plist

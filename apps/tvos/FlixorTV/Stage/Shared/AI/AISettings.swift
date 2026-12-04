@@ -1,0 +1,1 @@
+../../../../../macos/FlixorMac/Services/AI/AISettings.swift

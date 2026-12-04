@@ -16,6 +16,7 @@ final class MPVPlayerViewController: UIViewController {
     private let options: PlayerOptions
 
     var playUrl: URL?
+    var playHeaders: [String: String] = [:]
     var hdrAvailable: Bool = false
     var hdrEnabled = false {
         didSet {
@@ -59,7 +60,7 @@ final class MPVPlayerViewController: UIViewController {
         setupMpv()
 
         if let url = playUrl {
-            loadFile(url)
+            loadFile(url, headers: playHeaders)
         }
     }
 
@@ -82,12 +83,17 @@ final class MPVPlayerViewController: UIViewController {
         }
 
         // https://mpv.io/manual/stable/#options
-        checkError(mpv_request_log_messages(mpv, "no"))
+        // Warnings and errors only (audio output, decoders, network); see MPV_EVENT_LOG_MESSAGE.
+        checkError(mpv_request_log_messages(mpv, "warn"))
         checkError(mpv_set_option(mpv, "wid", MPV_FORMAT_INT64, &metalLayer))
         checkError(mpv_set_option_string(mpv, "vo", "gpu-next"))
         checkError(mpv_set_option_string(mpv, "gpu-api", "vulkan"))
         checkError(mpv_set_option_string(mpv, "gpu-context", "moltenvk"))
-        checkError(mpv_set_option_string(mpv, "hwdec", "videotoolbox"))
+        checkError(mpv_set_option_string(mpv, "hwdec", options.hardwareDecoding ? "videotoolbox" : "no"))
+        checkError(mpv_set_option_string(mpv, "hwdec-software-fallback", "yes"))
+        // The Mac's "Buffer Size" (demuxer cache), half of it kept behind the play position.
+        checkError(mpv_set_option_string(mpv, "demuxer-max-bytes", "\(max(16, options.cacheMegabytes))MiB"))
+        checkError(mpv_set_option_string(mpv, "demuxer-max-back-bytes", "\(max(8, options.cacheMegabytes / 2))MiB"))
         checkError(mpv_set_option_string(mpv, "video-rotate", "no"))
         let subtitleScale = Double(options.subtitleScale) / 100.0
         let scaleString = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), subtitleScale)
@@ -105,6 +111,10 @@ final class MPVPlayerViewController: UIViewController {
         mpv_observe_property(mpv, 0, MPVProperty.timePos, MPV_FORMAT_DOUBLE)
         mpv_observe_property(mpv, 0, MPVProperty.duration, MPV_FORMAT_DOUBLE)
         mpv_observe_property(mpv, 0, MPVProperty.demuxerCacheDuration, MPV_FORMAT_DOUBLE)
+        mpv_observe_property(mpv, 0, MPVProperty.trackList, MPV_FORMAT_NONE)
+        mpv_observe_property(mpv, 0, MPVProperty.chapterList, MPV_FORMAT_NONE)
+        mpv_observe_property(mpv, 0, MPVProperty.speed, MPV_FORMAT_DOUBLE)
+        mpv_observe_property(mpv, 0, MPVProperty.subText, MPV_FORMAT_STRING)
         mpv_set_wakeup_callback(mpv, { ctx in
             guard let ctx else { return }
             let client = Unmanaged<MPVPlayerViewController>.fromOpaque(ctx).takeUnretainedValue()
@@ -145,6 +155,16 @@ final class MPVPlayerViewController: UIViewController {
     func loadFile(
         _ url: URL,
     ) {
+        loadFile(url, headers: [:])
+    }
+
+    /// Loads a file with request headers (Stremio `behaviorHints.proxyHeaders`).
+    /// mpv keeps `http-header-fields` across files, so it is always reset.
+    func loadFile(_ url: URL, headers: [String: String]) {
+        let fields = headers.keys.sorted().map { key in
+            "\(key): \(headers[key] ?? "")".replacingOccurrences(of: ",", with: "\\,")
+        }.joined(separator: ",")
+        setString("http-header-fields", fields)
         var args = [url.absoluteString]
         let options = [String]()
 
@@ -228,7 +248,7 @@ final class MPVPlayerViewController: UIViewController {
                 continue
             }
 
-            let track = PlayerTrack(
+            var track = PlayerTrack(
                 id: id,
                 ffIndex: values["ff-index"] as? Int,
                 type: type,
@@ -238,11 +258,46 @@ final class MPVPlayerViewController: UIViewController {
                 isDefault: values["default"] as? Bool ?? false,
                 isSelected: values["selected"] as? Bool ?? false,
             )
+            track.isExternal = values["external"] as? Bool ?? false
+            track.isForced = values["forced"] as? Bool ?? false
+            if let count = values["demux-channel-count"] as? Int {
+                track.channels = count == 1 ? "Mono" : (count == 2 ? "Stereo" : (count == 6 ? "5.1" : (count == 8 ? "7.1" : "\(count) ch")))
+            }
 
             tracks.append(track)
         }
 
         return tracks
+    }
+
+    /// Chapters of the loaded file.
+    func chapterList() -> [PlayerChapter] {
+        guard let mpv else { return [] }
+        var node = mpv_node()
+        guard mpv_get_property(mpv, "chapter-list", MPV_FORMAT_NODE, &node) >= 0 else { return [] }
+        defer { mpv_free_node_contents(&node) }
+        guard node.format == MPV_FORMAT_NODE_ARRAY, let list = node.u.list?.pointee else { return [] }
+        var chapters: [PlayerChapter] = []
+        for index in 0 ..< Int(list.num) {
+            let entry = list.values[index]
+            guard entry.format == MPV_FORMAT_NODE_MAP, let map = entry.u.list?.pointee else { continue }
+            let values = parseMap(map)
+            let time = (values["time"] as? Double) ?? (values["time"] as? Int).map(Double.init) ?? 0
+            chapters.append(PlayerChapter(index: index, title: values["title"] as? String, time: time))
+        }
+        return chapters
+    }
+
+    /// Sets any mpv property from its string form (styling, delays, aspect).
+    func setString(_ name: String, _ value: String) {
+        guard let mpv else { return }
+        mpv_set_property_string(mpv, name, value)
+    }
+
+    func getString(_ name: String) -> String? {
+        guard let mpv, let raw = mpv_get_property_string(mpv, name) else { return nil }
+        defer { mpv_free(raw) }
+        return String(cString: raw)
     }
 
     private func getFlag(_ name: String) -> Bool {
@@ -345,13 +400,23 @@ final class MPVPlayerViewController: UIViewController {
                             DispatchQueue.main.async {
                                 self.playDelegate?.propertyChange(mpv: mpv, property: playerProperty, data: buffering)
                             }
-                        case .timePos, .duration, .demuxerCacheDuration:
+                        case .timePos, .duration, .demuxerCacheDuration, .speed:
                             let value = UnsafePointer<Double>(OpaquePointer(eventProperty.data))?.pointee
                             DispatchQueue.main.async {
                                 self.playDelegate?.propertyChange(mpv: mpv, property: playerProperty, data: value)
                             }
-                        default:
-                            break
+                        case .subText:
+                            var text = ""
+                            if let pointer = UnsafePointer<UnsafePointer<CChar>?>(OpaquePointer(eventProperty.data)), let cString = pointer.pointee {
+                                text = String(cString: cString)
+                            }
+                            DispatchQueue.main.async {
+                                self.playDelegate?.propertyChange(mpv: mpv, property: playerProperty, data: text)
+                            }
+                        case .trackList, .chapterList:
+                            DispatchQueue.main.async {
+                                self.playDelegate?.propertyChange(mpv: mpv, property: playerProperty, data: nil)
+                            }
                         }
                     }
                 case MPV_EVENT_END_FILE:
@@ -361,6 +426,13 @@ final class MPVPlayerViewController: UIViewController {
                         updateIdleTimer(isPlaying: false)
                         DispatchQueue.main.async {
                             self.playDelegate?.playbackEnded()
+                        }
+                    } else if reason == MPV_END_FILE_REASON_ERROR {
+                        updateIdleTimer(isPlaying: false)
+                        let code = endFileData?.pointee.error ?? 0
+                        let message = String(cString: mpv_error_string(code))
+                        DispatchQueue.main.async {
+                            self.playDelegate?.playbackFailed(message)
                         }
                     }
                 case MPV_EVENT_FILE_LOADED:
@@ -373,10 +445,10 @@ final class MPVPlayerViewController: UIViewController {
                     return
                 case MPV_EVENT_LOG_MESSAGE:
                     let msg = UnsafeMutablePointer<mpv_event_log_message>(OpaquePointer(event!.pointee.data))
-                    print(
-                        "[\(String(cString: (msg!.pointee.prefix)!))] \(String(cString: (msg!.pointee.level)!)): \(String(cString: (msg!.pointee.text)!))",
-                        terminator: "",
-                    )
+                    // Addresses can carry account keys: only the host is printed.
+                    let text = String(cString: (msg!.pointee.text)!)
+                        .replacingOccurrences(of: #"(https?://[^/\s:]+)[^\s]*"#, with: "$1/…", options: .regularExpression)
+                    print("[mpv/\(String(cString: (msg!.pointee.prefix)!))] \(String(cString: (msg!.pointee.level)!)): \(text)", terminator: "")
                 default:
                     let eventName = mpv_event_name(event!.pointee.event_id)
                     print("event: \(String(cString: eventName!))")

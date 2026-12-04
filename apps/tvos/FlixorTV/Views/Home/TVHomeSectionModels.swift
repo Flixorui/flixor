@@ -43,7 +43,9 @@ enum TrailerPreviewFeatureFlags {
         if let override = UserDefaults.standard.object(forKey: defaultsKey) as? Bool {
             return override
         }
-        return true
+        // The resolver service is offline; trailers resolve on device through
+        // YouTubeStreamExtractor (shared with the Mac app) instead.
+        return false
     }
 }
 

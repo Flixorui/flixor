@@ -26,7 +26,7 @@ enum StreamingProtocol: String, Codable, CaseIterable {
 /// Player settings (persisted via AppStorage)
 class PlayerSettings: ObservableObject {
     /// Selected player backend
-    @AppStorage("playerBackend") var backend: PlayerBackend = .mpv
+    @AppStorage("playerBackend") var backend: PlayerBackend = .defaultBackend
 
     // MARK: - Playback Quality
 

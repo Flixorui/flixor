@@ -1,0 +1,200 @@
+//
+//  StageAskPlexData.swift
+//  FlixorTV
+//
+//  The Apple TV's own Plex data for the shared AI files. On the Mac, Ask
+//  Flixor's watchlist and history tools, "why" and recaps read Trakt and the
+//  watch state kept on the Mac; the Apple TV keeps its watch state in Plex, so
+//  without Trakt those came back empty. These functions read the same things
+//  from the Plex server and plex.tv, through FlixorKit's PlexServerService and
+//  the app's APIClient, and are called from small `#if os(tvOS)` hooks in the
+//  shared files (the Mac's behaviour is unchanged).
+//
+
+import FlixorKit
+import Foundation
+
+enum StageAskPlexData {
+    // MARK: Library search by genre and length
+
+    /// Words in a question that name a genre, beyond the genre's own name.
+    private static let genreWords: [String: [String]] = [
+        "comedy": ["funny", "comedy", "comedies", "laugh", "hilarious", "light"],
+        "horror": ["horror", "scary", "frightening"],
+        "thriller": ["thriller", "thrillers", "tense", "suspense"],
+        "action": ["action"],
+        "drama": ["drama", "dramas"],
+        "romance": ["romance", "romantic", "romcom"],
+        "science fiction": ["sci-fi", "science fiction", "scifi"],
+        "animation": ["animated", "animation", "cartoon"],
+        "family": ["family", "kids"],
+        "documentary": ["documentary", "documentaries"],
+        "crime": ["crime", "heist", "gangster"],
+        "fantasy": ["fantasy"],
+        "mystery": ["mystery", "mysteries", "whodunit"],
+    ]
+
+    /// Library items for a query that names no title ("funny and short"):
+    /// titles in the genres it names, short ones first when it asks for short.
+    /// JSON for the shared file's own decoder; empty when nothing matches.
+    static func libraryMatchesJSON(_ query: String) async -> Data {
+        guard let server = await FlixorCore.shared.plexServer else { return Data("[]".utf8) }
+        let lower = query.lowercased()
+        let wantsShort = ["short", "quick", "under", "light"].contains { lower.contains($0) }
+        guard let libraries = try? await server.getLibraries() else { return Data("[]".utf8) }
+        var found: [FlixorKit.PlexMediaItem] = []
+        for library in libraries where library.type == "movie" || library.type == "show" {
+            guard let genres = try? await server.getLibraryGenres(key: library.key) else { continue }
+            let matching = genres.filter { genre in
+                let name = genre.title.lowercased()
+                if lower.contains(name) { return true }
+                return genreWords.contains { key, words in name.contains(key) && words.contains { lower.contains($0) } }
+            }
+            for genre in matching.prefix(2) {
+                let items = (try? await server.getLibraryItems(key: library.key, type: library.type == "movie" ? 1 : 2,
+                                                                sort: "audienceRating:desc", limit: 40, genre: genre.key)) ?? []
+                found += items
+            }
+        }
+        var seen = Set<String>()
+        var items = found.filter { seen.insert($0.ratingKey ?? "").inserted }
+        if wantsShort {
+            items = items.filter { item in
+                guard let minutes = item.duration.map({ $0 / 60_000 }) else { return true }
+                return item.type == "show" || minutes <= 110
+            }
+            items.sort { ($0.duration ?? .max) < ($1.duration ?? .max) }
+        }
+        return (try? JSONEncoder().encode(Array(items.prefix(8)))) ?? Data("[]".utf8)
+    }
+
+    // MARK: Watchlist
+
+    struct WatchlistEntry {
+        let tmdbId: Int
+        let type: String
+        let title: String
+        let year: Int?
+        var ref: String { "tmdb:\(type):\(tmdbId)" }
+        var row: [String: Any] { ["ref": ref, "title": title, "year": year ?? 0, "type": type] }
+    }
+
+    /// The plex.tv watchlist (what My List shows on the Apple TV).
+    static func watchlist() async -> [WatchlistEntry] {
+        guard await !isStremioOnly else { return [] }
+        guard let response: PlexWatchlistContainer = try? await APIClient.shared.get("/api/plextv/watchlist") else { return [] }
+        return (response.MediaContainer.Metadata ?? []).prefix(30).compactMap { item in
+            guard let title = item.title, let id = tmdbId(item.tmdbGuid ?? item.guid) else { return nil }
+            return WatchlistEntry(tmdbId: id, type: item.type == "show" ? "tv" : "movie", title: title, year: item.year)
+        }
+    }
+
+    // MARK: History
+
+    struct HistoryEntry {
+        let row: [String: Any]
+        let card: AskTitleCard
+    }
+
+    /// Continue Watching and recently watched titles from the Plex server, newest first.
+    static func history() async -> [HistoryEntry] {
+        guard await !isStremioOnly, let server = await FlixorCore.shared.plexServer else { return [] }
+        var items: [FlixorKit.PlexMediaItem] = (try? await server.getContinueWatching().items) ?? []
+        if let libraries = try? await server.getLibraries() {
+            for library in libraries where library.type == "movie" || library.type == "show" {
+                let watched = (try? await server.getLibraryItems(key: library.key, type: library.type == "movie" ? 1 : 4,
+                                                                 sort: "lastViewedAt:desc", limit: 15)) ?? []
+                items += watched.filter { ($0.lastViewedAt ?? 0) > 0 }
+            }
+        }
+        items.sort { ($0.lastViewedAt ?? 0) > ($1.lastViewedAt ?? 0) }
+        var seen = Set<String>()
+        var entries: [HistoryEntry] = []
+        for item in items {
+            let isEpisode = item.type == "episode"
+            guard let key = isEpisode ? item.grandparentRatingKey : item.ratingKey, seen.insert(key).inserted else { continue }
+            let title = isEpisode ? (item.grandparentTitle ?? item.title ?? "") : (item.title ?? "")
+            var row: [String: Any] = ["ref": "plex:\(key)", "title": title, "type": isEpisode || item.type == "show" ? "tv" : "movie"]
+            if isEpisode, let s = item.parentIndex, let e = item.index { row["episode"] = "S\(s) E\(e)" }
+            if let viewed = item.lastViewedAt { row["watched"] = String(ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: TimeInterval(viewed))).prefix(10)) }
+            if let offset = item.viewOffset, let duration = item.duration, duration > 0, offset > 0 {
+                let percent = Int(Double(offset) / Double(duration) * 100)
+                row["progress"] = "\(percent)% watched"
+            }
+            let thumb = isEpisode ? (item.grandparentThumb ?? item.thumb) : item.thumb
+            let media = MediaItem(id: "plex:\(key)", title: title, type: isEpisode ? "show" : (item.type ?? "movie"), thumb: thumb,
+                                  art: isEpisode ? item.grandparentArt : item.art, year: isEpisode ? nil : item.year, rating: nil,
+                                  duration: nil, viewOffset: nil, summary: nil, grandparentTitle: nil, grandparentThumb: nil,
+                                  grandparentArt: nil, parentIndex: nil, index: nil)
+            let poster = await MainActor.run { ImageService.shared.plexImageURL(path: thumb, width: 120, height: 180) }
+            let first: String? = isEpisode ? row["episode"] as? String : item.year.map(String.init)
+            let subtitle = [first, "On your Plex"].compactMap { $0 }.joined(separator: " · ")
+            entries.append(HistoryEntry(row: row, card: AskTitleCard(item: media, posterURL: poster, subtitle: subtitle)))
+            if entries.count == 25 { break }
+        }
+        return entries
+    }
+
+    // MARK: Taste ("why") and recaps
+
+    /// Titles watched on the Plex server, by "movie:<tmdb>" / "tv:<tmdb>", with the
+    /// viewer's Plex rating out of 10 when there is one, and whether only started.
+    static func watchedTitles() async -> [(key: String, title: String, rating: Int?, started: Bool)] {
+        guard await !isStremioOnly, let server = await FlixorCore.shared.plexServer,
+              let libraries = try? await server.getLibraries() else { return [] }
+        var result: [(String, String, Int?, Bool)] = []
+        for library in libraries where library.type == "movie" || library.type == "show" {
+            let page = try? await server.getLibraryItemsWithPagination(key: library.key, type: library.type == "movie" ? 1 : 2,
+                                                                       sort: "lastViewedAt:desc", limit: 60)
+            for item in page?.items ?? [] where (item.lastViewedAt ?? 0) > 0 || (item.viewedLeafCount ?? 0) > 0 {
+                guard let id = item.externalGuids.lazy.compactMap({ tmdbId($0) }).first else { continue }
+                let isShow = library.type == "show"
+                let started = isShow ? (item.viewedLeafCount ?? 0) < (item.leafCount ?? 0) : (item.viewCount ?? 0) == 0
+                result.append(("\(isShow ? "tv" : "movie"):\(id)", item.title ?? "", nil, started))
+            }
+        }
+        return result
+    }
+
+    /// The last episode of a show watched on the Plex server, as (season, episode).
+    static func lastWatchedEpisode(tmdbId: Int) async -> (Int, Int)? {
+        guard await !isStremioOnly, let server = await FlixorCore.shared.plexServer,
+              let show = await watchedShow(tmdbId: tmdbId, server: server), let key = show.ratingKey,
+              (show.viewedLeafCount ?? 0) > 0 else { return nil }
+        // Finished shows get no recap, as on the Mac.
+        if let total = show.leafCount, (show.viewedLeafCount ?? 0) >= total { return nil }
+        var best: (Int, Int)?
+        for season in (try? await server.getChildren(ratingKey: key)) ?? [] where (season.index ?? 0) > 0 && (season.viewedLeafCount ?? 0) > 0 {
+            guard let seasonKey = season.ratingKey else { continue }
+            for episode in (try? await server.getChildren(ratingKey: seasonKey)) ?? [] where (episode.viewCount ?? 0) > 0 {
+                let candidate = (season.index ?? 0, episode.index ?? 0)
+                if best.map({ $0 < candidate }) ?? true { best = candidate }
+            }
+        }
+        return best
+    }
+
+    /// A show the viewer has watched, by its TMDB id (Plex can't look up a show
+    /// by an external id, so this reads the recently watched shows).
+    private static func watchedShow(tmdbId: Int, server: PlexServerService) async -> FlixorKit.PlexMediaItem? {
+        guard let libraries = try? await server.getLibraries() else { return nil }
+        for library in libraries where library.type == "show" {
+            let page = try? await server.getLibraryItemsWithPagination(key: library.key, type: 2, sort: "lastViewedAt:desc", limit: 100)
+            if let show = page?.items.first(where: { $0.externalGuids.contains { Self.tmdbId($0) == tmdbId } }) { return show }
+        }
+        return nil
+    }
+
+    @MainActor private static var isStremioOnly: Bool { AppModeStore.shared.isStremioOnly }
+
+    /// "tmdb://123", "themoviedb://123", "tmdb:movie:123" or a bare "123" (plex.tv watchlist).
+    private static func tmdbId(_ guid: String?) -> Int? {
+        guard let guid else { return nil }
+        if let number = Int(guid) { return number }
+        if guid.hasPrefix("tmdb:"), !guid.hasPrefix("tmdb://"), let last = guid.split(separator: ":").last { return Int(last) }
+        for prefix in ["tmdb://", "themoviedb://"] {
+            if let range = guid.range(of: prefix) { return Int(guid[range.upperBound...].prefix { $0.isNumber }) }
+        }
+        return nil
+    }
+}

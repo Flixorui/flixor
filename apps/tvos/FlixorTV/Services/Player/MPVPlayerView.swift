@@ -8,6 +8,7 @@ struct MPVPlayerView: UIViewControllerRepresentable {
         let mpv = MPVPlayerViewController(options: coordinator.options)
         mpv.playDelegate = coordinator
         mpv.playUrl = coordinator.playUrl
+        mpv.playHeaders = coordinator.playHeaders
         mpv.setPlaybackRate(coordinator.playbackRate)
 
         context.coordinator.player = mpv
@@ -27,19 +28,46 @@ struct MPVPlayerView: UIViewControllerRepresentable {
         weak var player: MPVPlayerViewController?
 
         var playUrl: URL?
+        var playHeaders: [String: String] = [:]
         var options = PlayerOptions()
         var playbackRate: Float = 1.0
         var onPropertyChange: ((MPVPlayerViewController, PlayerProperty, Any?) -> Void)?
         var onPlaybackEnded: (() -> Void)?
         var onMediaLoaded: (() -> Void)?
+        var onPlaybackFailed: ((String) -> Void)?
 
-        func setPendingURL(_ url: URL) {
+        func setPendingURL(_ url: URL, headers: [String: String] = [:]) {
             playUrl = url
+            playHeaders = headers
         }
 
         func play(_ url: URL) {
+            play(url, headers: [:])
+        }
+
+        func play(_ url: URL, headers: [String: String]) {
             playUrl = url
-            player?.loadFile(url)
+            playHeaders = headers
+            player?.loadFile(url, headers: headers)
+        }
+
+        /// mpv's view exists (the file can be loaded and properties set).
+        var isAttached: Bool { player != nil }
+
+        func setString(_ name: String, _ value: String) {
+            player?.setString(name, value)
+        }
+
+        func getString(_ name: String) -> String? {
+            player?.getString(name)
+        }
+
+        func command(_ name: String, _ args: [String]) {
+            player?.command(name, args: args)
+        }
+
+        func chapterList() -> [PlayerChapter] {
+            player?.chapterList() ?? []
         }
 
         func togglePlayback() {
@@ -92,7 +120,8 @@ struct MPVPlayerView: UIViewControllerRepresentable {
             guard let player else { return }
 
             if property == .videoParamsSigPeak {
-                let supportsHdr = (data as? Double ?? 1.0) > 1.0
+                // The Mac's "HDR / Dolby Vision" setting (mpvHdrEnabled).
+                let supportsHdr = (data as? Double ?? 1.0) > 1.0 && UserDefaults.standard.hdrEnabled
                 player.hdrEnabled = supportsHdr
             }
             onPropertyChange?(player, property, data)
@@ -100,6 +129,10 @@ struct MPVPlayerView: UIViewControllerRepresentable {
 
         func playbackEnded() {
             onPlaybackEnded?()
+        }
+
+        func playbackFailed(_ message: String) {
+            onPlaybackFailed?(message)
         }
 
         func fileLoaded() {

@@ -187,6 +187,12 @@ final class TVLibraryViewModel: ObservableObject {
         activeSection = section
     }
 
+    /// Total titles in the active section for the current filters, once the
+    /// server has reported it (the Mac's `activeTotal`).
+    var activeTotal: Int? {
+        activeSection.flatMap { totals[$0.id] }
+    }
+
     func updateGenre(_ option: FilterOption?) {
         guard selectedGenre?.id != option?.id else {
             return

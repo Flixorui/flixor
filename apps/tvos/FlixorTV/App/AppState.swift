@@ -381,7 +381,8 @@ extension UserDefaults {
     var overseerrEnabled: Bool { get { object(forKey: TVKeys.overseerrEnabled) as? Bool ?? false } set { set(newValue, forKey: TVKeys.overseerrEnabled) } }
     var overseerrUrl: String { get { string(forKey: TVKeys.overseerrUrl) ?? "" } set { set(newValue, forKey: TVKeys.overseerrUrl) } }
     var overseerrAuthMethod: TVOverseerrAuthMethod {
-        get { TVOverseerrAuthMethod(rawValue: string(forKey: TVKeys.overseerrAuthMethod) ?? "") ?? .plex }
+        // Plex auth needs a Plex token, so it isn't the default in Stremio-only mode (as on the Mac).
+        get { TVOverseerrAuthMethod(rawValue: string(forKey: TVKeys.overseerrAuthMethod) ?? "") ?? (appMode == .stremio ? .apiKey : .plex) }
         set { set(newValue.rawValue, forKey: TVKeys.overseerrAuthMethod) }
     }
     var overseerrApiKey: String { get { string(forKey: TVKeys.overseerrApiKey) ?? "" } set { set(newValue, forKey: TVKeys.overseerrApiKey) } }
@@ -391,7 +392,7 @@ extension UserDefaults {
     var traktClientId: String { get { string(forKey: TVKeys.traktClientId) ?? "" } set { set(newValue, forKey: TVKeys.traktClientId) } }
     var traktClientSecret: String { get { string(forKey: TVKeys.traktClientSecret) ?? "" } set { set(newValue, forKey: TVKeys.traktClientSecret) } }
     var playerBackend: PlayerBackend {
-        get { PlayerBackend(rawValue: string(forKey: TVKeys.playerBackend) ?? "") ?? .mpv }
+        get { PlayerBackend(stored: string(forKey: TVKeys.playerBackend)) ?? .defaultBackend }
         set { set(newValue.rawValue, forKey: TVKeys.playerBackend) }
     }
     var preferDirectPlay: Bool { get { object(forKey: TVKeys.preferDirectPlay) as? Bool ?? true } set { set(newValue, forKey: TVKeys.preferDirectPlay) } }

@@ -708,8 +708,9 @@ class TVDetailsViewModel: ObservableObject {
         }
 
         // Attempt Plex source mapping (GUIDs + external IDs + title search)
-        // Skip if we already have Plex data (native Plex items requesting TMDB enhancements)
-        if !skipPlexMapping {
+        // Skip if we already have Plex data (native Plex items requesting TMDB enhancements),
+        // and in Stremio-only mode, which has no Plex (seasons then come from TMDB)
+        if !skipPlexMapping && !isStremioOnlyMode {
             do {
                 try await self.mapToPlex(media: media, tmdbId: id, title: self.title, year: self.year)
             } catch {

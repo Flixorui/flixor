@@ -24,6 +24,14 @@ final class MPVPlayerController: ObservableObject, PlayerController {
     var onEvent: ((String) -> Void)?
     var onHDRDetected: ((Bool, String?, String?) -> Void)?
     var onPlaybackCompleted: ((String?, TimeInterval, TimeInterval) -> Void)?
+    /// Off when the caller picks tracks itself (the Stage player applies the
+    /// Mac's remembered and preferred languages for every source).
+    var appliesTrackPreferences = true
+    /// Off when the caller runs skip markers itself (the Stage player, with
+    /// the Mac's countdown and community skip data).
+    var autoSkipsMarkers = true
+    /// Called after a failed load, with mpv's reason.
+    var onPlaybackFailed: ((String) -> Void)?
 
     private var streamingManager: PlexStreamingManager?
     private var sessionId: String?
@@ -69,7 +77,7 @@ final class MPVPlayerController: ObservableObject, PlayerController {
             self?.markers = markers
         }
         markerCoordinator.onAutoSkip = { [weak self] marker in
-            guard let self else { return }
+            guard let self, self.autoSkipsMarkers else { return }
             let skipTo = TimeInterval(marker.endTimeOffset ?? 0) / 1000.0 + 0.75
             if skipTo > 0 {
                 seek(to: skipTo)
@@ -91,6 +99,13 @@ final class MPVPlayerController: ObservableObject, PlayerController {
             applyTrackPreferencesIfNeeded()
             state = isPaused ? .paused : .playing
             onEvent?("file-loaded")
+        }
+
+        coordinator.onPlaybackFailed = { [weak self] message in
+            guard let self, !self.isRebuilding else { return }
+            self.state = .error(NSError(domain: "MPV", code: -2, userInfo: [NSLocalizedDescriptionKey: message]))
+            self.onPlaybackFailed?(message)
+            self.onEvent?("file-error")
         }
 
         coordinator.onPlaybackEnded = { [weak self] in
@@ -138,12 +153,23 @@ final class MPVPlayerController: ObservableObject, PlayerController {
             let isHDR = sigPeak > 1.0
             hdrMode = isHDR ? .hdr : .sdr
             onHDRDetected?(isHDR, nil, nil)
+
+        case .trackList:
+            refreshMergedTrackOptions()
+
+        case .chapterList, .speed, .subText:
+            break
         }
 
         onPropertyChange?(property.rawValue, value)
     }
 
     func loadFile(_ url: String) {
+        loadFile(url, headers: [:])
+    }
+
+    /// - Parameter headers: request headers for a direct address (addon sources).
+    func loadFile(_ url: String, headers: [String: String]) {
         state = .loading
         onEvent?("file-started")
 
@@ -182,9 +208,16 @@ final class MPVPlayerController: ObservableObject, PlayerController {
             return
         }
 
-        coordinator.setPendingURL(playURL)
-        coordinator.play(playURL)
+        coordinator.setPendingURL(playURL, headers: headers)
+        coordinator.play(playURL, headers: headers)
     }
+
+    // MARK: Engine access for the Stage player
+
+    func setString(_ name: String, _ value: String) { coordinator.setString(name, value) }
+    func getString(_ name: String) -> String? { coordinator.getString(name) }
+    func command(_ name: String, _ args: [String]) { coordinator.command(name, args) }
+    func chapterList() -> [PlayerChapter] { coordinator.chapterList() }
 
     func availableQualities() -> [PlaybackQuality] {
         PlaybackQuality.availableQualities(sourceWidth: sourceWidth)
@@ -380,30 +413,10 @@ final class MPVPlayerController: ObservableObject, PlayerController {
     }
 
     private func resolvePlexConnectionContext() async throws {
-        let api = APIClient.shared
-        let servers = try await api.getPlexServers()
-        guard let activeServer = servers.first(where: { $0.isActive == true }) else {
-            throw NSError(domain: "MPV", code: -1, userInfo: [NSLocalizedDescriptionKey: "No active Plex server configured"])
-        }
-
-        let connectionsResponse = try await api.getPlexConnections(serverId: activeServer.id)
-        guard let selectedConnection = connectionsResponse.connections.first(where: { $0.local == true }) ?? connectionsResponse.connections.first else {
-            throw NSError(domain: "MPV", code: -1, userInfo: [NSLocalizedDescriptionKey: "No Plex server connection available"])
-        }
-
-        let baseUrl = selectedConnection.uri.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-
-        let authServers = try await api.getPlexAuthServers()
-        guard let serverWithToken = authServers.first(where: {
-            $0.clientIdentifier == activeServer.id ||
-            $0.clientIdentifier == activeServer.machineIdentifier
-        }), let token = serverWithToken.token as String? else {
-            throw NSError(domain: "MPV", code: -1, userInfo: [NSLocalizedDescriptionKey: "Could not get Plex access token"])
-        }
-
-        plexBaseUrl = baseUrl
-        plexToken = token
-        streamingManager = PlexStreamingManager(baseUrl: baseUrl, token: token)
+        let connection = try await StagePlexPlayback.resolveConnection(errorDomain: "MPV")
+        plexBaseUrl = connection.baseUrl
+        plexToken = connection.token
+        streamingManager = PlexStreamingManager(baseUrl: connection.baseUrl, token: connection.token)
     }
 
     private func fetchMetadata(ratingKey: String) async throws -> FlixorKit.PlexMediaItem {
@@ -451,29 +464,7 @@ final class MPVPlayerController: ObservableObject, PlayerController {
     }
 
     private func startStreamSession(url: String, sessionId: String) async throws -> String {
-        guard let startURL = URL(string: url) else {
-            throw NSError(domain: "MPV", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid start URL"])
-        }
-
-        let (data, response) = try await URLSession.shared.data(from: startURL)
-        if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
-            let message = String(data: data, encoding: .utf8) ?? "start session failed"
-            throw NSError(domain: "MPV", code: httpResponse.statusCode, userInfo: [NSLocalizedDescriptionKey: message])
-        }
-
-        try await Task.sleep(nanoseconds: 1_500_000_000)
-
-        guard let urlComponents = URLComponents(string: url),
-              let baseUrlString = url.components(separatedBy: "/video/").first else {
-            throw NSError(domain: "MPV", code: -1, userInfo: [NSLocalizedDescriptionKey: "Could not parse base URL"])
-        }
-
-        let token = urlComponents.queryItems?.first(where: { $0.name == "X-Plex-Token" })?.value
-        var sessionURL = "\(baseUrlString)/video/:/transcode/universal/session/\(sessionId)/base/index.m3u8"
-        if let token {
-            sessionURL += "?X-Plex-Token=\(token)"
-        }
-        return sessionURL
+        try await PlexStreamingManager.sessionPlaylistURL(startURL: url, sessionId: sessionId, errorDomain: "MPV")
     }
 
     private func applyPendingRestoreStateIfNeeded() {
@@ -817,6 +808,7 @@ final class MPVPlayerController: ObservableObject, PlayerController {
     }
 
     private func applyTrackPreferencesIfNeeded() {
+        guard appliesTrackPreferences else { return }
         guard !hasAppliedTrackPreferencesForCurrentLoad else { return }
         guard profileSettings.rememberTrackSelections else {
             hasAppliedTrackPreferencesForCurrentLoad = true

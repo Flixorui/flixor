@@ -1484,7 +1484,8 @@ final class TVHomeViewModel: ObservableObject {
         return nil
     }
 
-    private func resolveTMDBIdentityForPreview(for item: MediaItem) async throws -> (mediaType: String, id: Int)? {
+    /// The TMDB title for an item. An episode or season resolves to its series.
+    func resolveTMDBIdentityForPreview(for item: MediaItem) async throws -> (mediaType: String, id: Int)? {
         let components = item.id.split(separator: ":")
         if components.count >= 3, components[0] == "tmdb", let tmdbID = Int(components[2]) {
             let mediaType = components[1] == "movie" ? "movie" : "tv"

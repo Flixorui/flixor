@@ -16,6 +16,10 @@ struct TVAuthLinkView: View {
     @State private var pollTask: Task<Void, Never>?
     @State private var startedAt = Date()
     @State private var secondsRemaining: Int = 900 // default TTL fallback
+    /// The code was accepted and a server is being contacted.
+    @State private var isConnecting = false
+    /// Signed in, but no server answered: offer to try again without a new code.
+    @State private var connectionFailed = false
 
     private let context = CIContext()
     private let filter = CIFilter.qrCodeGenerator()
@@ -29,7 +33,28 @@ struct TVAuthLinkView: View {
                     .font(.system(size: 64, weight: .bold))
                     .foregroundStyle(.white)
 
-                if let code = pin?.code.uppercased() {
+                if isConnecting {
+                    VStack(spacing: 24) {
+                        ProgressView().tint(.white).scaleEffect(1.6)
+                        Text("Signed in. Connecting to your Plex server…")
+                            .font(.title3)
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                    .padding(.vertical, 120)
+                } else if connectionFailed {
+                    VStack(spacing: 18) {
+                        Image(systemName: "wifi.exclamationmark")
+                            .font(.system(size: 72, weight: .light))
+                            .foregroundStyle(.white.opacity(0.6))
+                        Text("You're signed in, but no Plex server answered")
+                            .font(.title2.weight(.semibold))
+                            .foregroundStyle(.white)
+                        Text("Check that the server is on and reachable from this network, then try again.")
+                            .font(.title3)
+                            .foregroundStyle(.white.opacity(0.7))
+                    }
+                    .padding(.vertical, 70)
+                } else if let code = pin?.code.uppercased() {
                     HStack(spacing: 14) {
                         ForEach(Array(code.enumerated()), id: \.offset) { _, ch in
                             Text(String(ch))
@@ -61,11 +86,16 @@ struct TVAuthLinkView: View {
                 }
 
                 if isLoading { ProgressView().tint(.white).scaleEffect(1.3) }
-                if let error { Text(error).foregroundStyle(.orange) }
+                if let error, !connectionFailed { Text(error).foregroundStyle(.orange) }
 
                 HStack(spacing: 16) {
-                    Button("Refresh Code") { Task { await begin() } }
-                        .buttonStyle(.bordered)
+                    if connectionFailed {
+                        Button("Try Again") { Task { await connectAndFinish() } }
+                            .buttonStyle(.bordered)
+                    } else if !isConnecting {
+                        Button("Refresh Code") { Task { await begin() } }
+                            .buttonStyle(.bordered)
+                    }
                     Button("Cancel") { cancelAndDismiss() }
                         .buttonStyle(.bordered)
                 }
@@ -80,6 +110,7 @@ struct TVAuthLinkView: View {
     private func begin() async {
         isLoading = true
         error = nil
+        connectionFailed = false
         pollTask?.cancel()
         do {
             let p = try await api.authPlexPinInit(clientId: clientId)
@@ -107,15 +138,11 @@ struct TVAuthLinkView: View {
                     do {
                         let status = try await api.authPlexPinStatus(id: String(pin.id), clientId: pin.clientId)
                         if status.authenticated == true {
-                            await connectDefaultServerIfNeeded()
-                            await session.restoreSession()
-                            if session.isAuthenticated {
-                                appState.completeAuth()
-                                cancelAndDismiss()
-                                break
-                            } else {
-                                error = "Signed in to Plex, but no server could be connected. Check server settings and retry."
-                            }
+                            // The code is used up: stop polling and connect once.
+                            // Connecting runs in its own task so nothing on this
+                            // screen can cancel it half way.
+                            Task { await connectAndFinish() }
+                            break
                         }
                     } catch {
                         // keep polling quietly
@@ -127,22 +154,48 @@ struct TVAuthLinkView: View {
         }
     }
 
-    private func cancelAndDismiss() { pollTask?.cancel(); isPresented = false }
+    private func cancelAndDismiss() {
+        pollTask?.cancel()
+        isPresented = false
+        // Back to where sign-in started: the app, or the first screen without Plex.
+        if appState.phase == .linking { appState.phase = session.isAuthenticated ? .authenticated : .unauthenticated }
+    }
 
+    /// Connects to a server after sign-in and closes the screen, or leaves a
+    /// "Try Again" state when none answers.
+    @MainActor
+    private func connectAndFinish() async {
+        guard !isConnecting else { return }
+        isConnecting = true
+        connectionFailed = false
+        error = nil
+        await connectDefaultServerIfNeeded()
+        // Signing in from Stremio-only mode (or the first screen) is Plex mode.
+        StageAppMode.plexSignInCompleted()
+        await session.restoreSession()
+        isConnecting = false
+        if session.isAuthenticated {
+            appState.completeAuth()
+            cancelAndDismiss()
+        } else {
+            connectionFailed = true
+        }
+    }
+
+    /// Tries the account's servers in order (your own first) until one answers.
     private func connectDefaultServerIfNeeded() async {
         if FlixorCore.shared.isPlexServerConnected {
             return
         }
 
         do {
-            let servers = try await api.getPlexServers()
-            guard let preferred = servers.first(where: { $0.isActive == true })
-                ?? servers.first(where: { $0.owned == true })
-                ?? servers.first else {
+            let servers = try await FlixorCore.shared.getPlexServers()
+            let ordered = servers.filter(\.owned) + servers.filter { !$0.owned }
+            guard let match = await PlexEndpointPicker.firstReachable(among: ordered) else {
+                print("⚠️ [TVAuth] No Plex server answered on any address (\(servers.count) servers)")
                 return
             }
-
-            _ = try await api.setCurrentPlexServer(serverId: preferred.id)
+            _ = try await FlixorCore.shared.connectToPlexServerWithUri(match.server, uri: match.endpoint.uri)
         } catch {
             print("⚠️ [TVAuth] Unable to auto-connect Plex server after auth: \(error)")
         }

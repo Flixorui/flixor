@@ -7,4 +7,8 @@ enum MPVProperty {
     static let timePos = PlayerProperty.timePos.rawValue
     static let duration = PlayerProperty.duration.rawValue
     static let demuxerCacheDuration = PlayerProperty.demuxerCacheDuration.rawValue
+    static let trackList = PlayerProperty.trackList.rawValue
+    static let chapterList = PlayerProperty.chapterList.rawValue
+    static let speed = PlayerProperty.speed.rawValue
+    static let subText = PlayerProperty.subText.rawValue
 }

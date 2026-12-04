@@ -177,6 +177,11 @@ struct UniversalPlayerView: View {
             }
 
             controller.loadFile(urlString)
+
+        case .aether:
+            // This old test screen drives the two controllers directly; AetherEngine runs in the Stage player.
+            errorMessage = "AetherEngine plays in the Stage player only."
+            return
         }
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {

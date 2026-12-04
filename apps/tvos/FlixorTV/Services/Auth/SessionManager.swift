@@ -33,7 +33,10 @@ class SessionManager: ObservableObject {
 
     private func syncWithFlixorCore() {
         let core = FlixorCore.shared
-        isAuthenticated = core.isPlexAuthenticated && core.isPlexServerConnected
+        // In Stremio-only mode there is no Plex session to be authenticated against;
+        // the app is usable regardless (as on the Mac).
+        isAuthenticated = AppModeStore.shared.isStremioOnly
+            || (core.isPlexAuthenticated && core.isPlexServerConnected)
         activeProfile = core.currentProfile
 
         // Create a User from FlixorCore's server info or profile
@@ -51,6 +54,8 @@ class SessionManager: ObservableObject {
                 email: nil,
                 thumb: nil
             )
+        } else if AppModeStore.shared.isStremioOnly {
+            currentUser = User(id: "stremio", username: "Stremio", email: nil, thumb: nil)
         }
     }
 
@@ -60,6 +65,8 @@ class SessionManager: ObservableObject {
         // FlixorCore handles session restoration in initialize()
         // Restore profile context from storage
         restoreProfileContext()
+        // Existing installs have no stored mode; a live Plex session means Plex mode.
+        StageAppMode.adoptPlexModeIfSignedIn()
         // Then sync our state
         syncWithFlixorCore()
         // Check for multiple profiles
@@ -78,6 +85,11 @@ class SessionManager: ObservableObject {
     }
 
     private func checkForMultipleProfiles() async {
+        // Plex Home profiles don't exist without Plex.
+        guard !AppModeStore.shared.isStremioOnly, FlixorCore.shared.isPlexAuthenticated else {
+            hasMultipleProfiles = false
+            return
+        }
         do {
             let users = try await FlixorCore.shared.getHomeUsers()
             hasMultipleProfiles = users.count > 1
@@ -113,6 +125,21 @@ class SessionManager: ObservableObject {
 
         // Reset all settings and show onboarding on next login
         UserDefaults.standard.resetAllSettings()
+
+        // Back to the mode chooser (Stremio settings are kept, as on the Mac).
+        AppModeStore.shared.clear()
+    }
+
+    /// Disconnects Plex but keeps the app usable as a standalone Stremio client.
+    /// All settings, addons and local history are preserved.
+    func disconnectPlex() async {
+        await FlixorCore.shared.signOutPlex()
+        currentUser = nil
+        activeProfile = nil
+        hasMultipleProfiles = false
+        ProfileStorage.shared.setCurrentProfile(nil)
+        AppModeStore.shared.select(.stremio)
+        syncWithFlixorCore()
     }
 
     // MARK: - Sync with FlixorCore

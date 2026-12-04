@@ -8,6 +8,8 @@ final class TVMyListViewModel: ObservableObject {
         case plex
         case trakt
         case both
+        /// Kept on this Apple TV (Stremio-only mode).
+        case local
     }
 
     enum MediaType: String {
@@ -118,7 +120,8 @@ final class TVMyListViewModel: ObservableObject {
         loadTask = Task { [weak self] in
             guard let self else { return }
             do {
-                async let plexItems = fetchPlexWatchlist()
+                // Stremio-only mode has no Plex watchlist: My List is kept on this Apple TV.
+                async let plexItems = primaryWatchlist()
                 async let traktItems = fetchTraktWatchlist()
 
                 let (plex, trakt) = try await (plexItems, traktItems)
@@ -176,6 +179,7 @@ final class TVMyListViewModel: ObservableObject {
     }
 
     private func removeSingle(item: WatchlistItem) async {
+        if isStremioOnlyMode { _ = await StageLocalMyList.remove(ids: [item.id]) }
         do {
             if item.source == .plex || item.source == .both,
                let identifier = item.plexGuid ?? item.plexRatingKey {
@@ -207,6 +211,11 @@ final class TVMyListViewModel: ObservableObject {
             print("⚠️ [TVMyList] Failed to remove \(item.title): \(error)")
             #endif
         }
+    }
+
+    private func primaryWatchlist() async throws -> [WatchlistItem] {
+        if isStremioOnlyMode { return await StageLocalMyList.items() }
+        return try await fetchPlexWatchlist()
     }
 
     private func fetchPlexWatchlist() async throws -> [WatchlistItem] {

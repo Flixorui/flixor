@@ -122,5 +122,7 @@ enum TMDBImageSize: String {
     case w342
     case w500
     case w780
+    /// Profile photos at 632 px high (X-Ray face references, as on the Mac).
+    case h632
     case original
 }

@@ -88,7 +88,7 @@ struct TVThemePalette: Equatable {
             accent: Color(hex: accent),
             accentStrong: Color(hex: accentStrong),
             focusRing: Color(hex: accentStrong),
-            focusFill: Color(hex: accent, opacity: 0.22),
+            focusFill: Color(hex: accent, alpha: 0.22),
             background: Color(hex: background),
             backgroundElevated: Color(hex: elevated),
             backgroundCard: Color(hex: card),
@@ -98,41 +98,10 @@ struct TVThemePalette: Equatable {
             textSecondary: Color.white.opacity(0.76),
             textTertiary: Color.white.opacity(0.56),
             strokeDefault: Color.white.opacity(0.12),
-            strokeFocused: Color(hex: accentStrong, opacity: 0.92),
+            strokeFocused: Color(hex: accentStrong, alpha: 0.92),
             success: Color(hex: "34D399"),
             warning: Color(hex: "FBBF24"),
             error: Color(hex: "F87171")
-        )
-    }
-}
-
-extension Color {
-    init(hex: String, opacity: Double = 1) {
-        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-        var int: UInt64 = 0
-        Scanner(string: cleaned).scanHexInt64(&int)
-
-        let r: UInt64
-        let g: UInt64
-        let b: UInt64
-
-        switch cleaned.count {
-        case 3:
-            r = ((int >> 8) & 0xF) * 17
-            g = ((int >> 4) & 0xF) * 17
-            b = (int & 0xF) * 17
-        default:
-            r = (int >> 16) & 0xFF
-            g = (int >> 8) & 0xFF
-            b = int & 0xFF
-        }
-
-        self.init(
-            .sRGB,
-            red: Double(r) / 255,
-            green: Double(g) / 255,
-            blue: Double(b) / 255,
-            opacity: opacity
         )
     }
 }

@@ -40,6 +40,7 @@ class PlexStreamingManager {
         let videoCodec: String             // Codec name (e.g., "hevc", "h264")
         let audioCodec: String             // Codec name (e.g., "aac", "eac3")
         let sessionId: String              // Unique session identifier
+        var reason: String = ""            // The server's decision texts (no addresses)
     }
 
     /// Options for streaming
@@ -52,6 +53,9 @@ class PlexStreamingManager {
         var audioStreamID: String? = nil       // Selected audio track
         var subtitleStreamID: String? = nil    // Selected subtitle track
         var autoAdjustQuality: Bool = true     // Enable adaptive bitrate
+        /// AetherEngine reads nearly any file itself (FFmpeg demux, its own audio bridge):
+        /// declare a wide direct-play profile so only the server's own limits refuse it.
+        var wideDirectPlayProfile: Bool = false
     }
 
     // MARK: - Initialization
@@ -86,8 +90,10 @@ class PlexStreamingManager {
 
         // Debug: Print raw JSON response
         if let jsonString = String(data: data, encoding: .utf8) {
+            #if DEBUG
             print("📄 [PlexStreaming] Decision Response JSON:")
-            print(jsonString)
+            print(Self.withoutToken(jsonString))
+            #endif
         }
 
         // Parse JSON response
@@ -156,7 +162,8 @@ class PlexStreamingManager {
             audioDecision: audioDecision,
             videoCodec: videoCodec,
             audioCodec: audioCodec,
-            sessionId: sessionId
+            sessionId: sessionId,
+            reason: [container.directPlayDecisionText, container.transcodeDecisionText].compactMap { $0 }.joined(separator: " / ")
         )
     }
 
@@ -208,10 +215,10 @@ class PlexStreamingManager {
 
         // Create URLRequest with proper HTTP headers
         var request = URLRequest(url: components.url!)
-        addPlexHeaders(to: &request)
+        addPlexHeaders(to: &request, wideDirectPlay: options.wideDirectPlayProfile)
 
         // Log the full decision URL for debugging
-        print("🔍 [PlexStreaming] Decision URL: \(components.url?.absoluteString ?? "invalid")")
+        print("🔍 [PlexStreaming] Decision URL: \(Self.withoutToken(components.url?.absoluteString ?? "invalid"))")
 
         return request
     }
@@ -273,12 +280,24 @@ class PlexStreamingManager {
 
         components.queryItems = params
         let finalURL = components.url!.absoluteString
-        print("🔗 [PlexStreaming] Stream URL: \(finalURL)")
+        print("🔗 [PlexStreaming] Stream URL: \(Self.withoutToken("\(finalURL)"))")
         return finalURL
     }
 
     /// Get DirectPlay URL (raw file)
     private func getDirectPlayURL(ratingKey: String) async throws -> String {
+        let partKey = try await directPlayPartKey(ratingKey: ratingKey)
+        return "\(baseUrl)\(partKey)?X-Plex-Token=\(token)"
+    }
+
+    /// The original file's part path ("/library/parts/…/file.mkv") of the first media
+    /// part, from the server's metadata. AetherEngine reads that file directly.
+    func directPlayPartKey(ratingKey: String) async throws -> String {
+        try await directPlayPart(ratingKey: ratingKey).key
+    }
+
+    /// The first media part's path and the media's width (for the quality list).
+    func directPlayPart(ratingKey: String) async throws -> (key: String, width: Int?) {
         // Fetch metadata to get file path
         let metaURLString = "\(baseUrl)/library/metadata/\(ratingKey)?X-Plex-Token=\(token)"
 
@@ -292,8 +311,10 @@ class PlexStreamingManager {
 
         // Debug: Print raw JSON response
         if let jsonString = String(data: data, encoding: .utf8) {
+            #if DEBUG
             print("📄 [PlexStreaming] Metadata Response JSON:")
-            print(jsonString)
+            print(Self.withoutToken(jsonString))
+            #endif
         }
 
         // Parse JSON to get Media.Part.key
@@ -306,12 +327,53 @@ class PlexStreamingManager {
                 userInfo: [NSLocalizedDescriptionKey: "No part key found in metadata"]
             )
         }
+        return (partKey, response.MediaContainer?.Metadata?.first?.Media?.first?.width)
+    }
 
-        return "\(baseUrl)\(partKey)?X-Plex-Token=\(token)"
+    /// Request headers that identify this client to the server (also used when the
+    /// file itself is fetched by AetherEngine).
+    var clientHeaders: [String: String] {
+        [
+            "X-Plex-Product": "Flixor",
+            "X-Plex-Version": "1.0.0",
+            "X-Plex-Client-Identifier": clientId,
+            "X-Plex-Platform": "tvOS",
+            "X-Plex-Device": "Apple TV",
+            "X-Plex-Device-Name": "Flixor for Apple TV",
+        ]
+    }
+
+    /// Starts a DirectStream / Transcode session from its `start.m3u8` address and
+    /// returns the session's own playlist (shared by the mpv, AVKit and AetherEngine
+    /// controllers).
+    static func sessionPlaylistURL(startURL url: String, sessionId: String, errorDomain: String) async throws -> String {
+        guard let startURL = URL(string: url) else {
+            throw NSError(domain: errorDomain, code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid start URL"])
+        }
+
+        let (data, response) = try await URLSession.shared.data(from: startURL)
+        if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
+            let message = String(data: data, encoding: .utf8) ?? "start session failed"
+            throw NSError(domain: errorDomain, code: httpResponse.statusCode, userInfo: [NSLocalizedDescriptionKey: message])
+        }
+
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+
+        guard let urlComponents = URLComponents(string: url),
+              let baseUrlString = url.components(separatedBy: "/video/").first else {
+            throw NSError(domain: errorDomain, code: -1, userInfo: [NSLocalizedDescriptionKey: "Could not parse base URL"])
+        }
+
+        let token = urlComponents.queryItems?.first(where: { $0.name == "X-Plex-Token" })?.value
+        var sessionURL = "\(baseUrlString)/video/:/transcode/universal/session/\(sessionId)/base/index.m3u8"
+        if let token {
+            sessionURL += "?X-Plex-Token=\(token)"
+        }
+        return sessionURL
     }
 
     /// Add X-Plex headers to request with device capabilities
-    private func addPlexHeaders(to request: inout URLRequest) {
+    private func addPlexHeaders(to request: inout URLRequest, wideDirectPlay: Bool = false) {
         request.setValue("Flixor", forHTTPHeaderField: "X-Plex-Product")
         request.setValue("1.0.0", forHTTPHeaderField: "X-Plex-Version")
         request.setValue(clientId, forHTTPHeaderField: "X-Plex-Client-Identifier")
@@ -327,6 +389,9 @@ class PlexStreamingManager {
 
         // 1. Add DirectPlay profile for MP4/MOV containers
         profileParts.append("add-direct-play-profile(type=videoProfile&container=mp4,mov,mkv&videoCodec=hevc,h264&audioCodec=aac,ac3,eac3,mp3&subtitleCodec=*)")
+        if wideDirectPlay {
+            profileParts.append("add-direct-play-profile(type=videoProfile&container=mkv,mp4,mov,m4v,avi,mpegts,ts,webm,wmv,asf&videoCodec=hevc,h264,av1,vp9,vp8,mpeg2video,mpeg4,vc1,wmv3&audioCodec=aac,ac3,eac3,mp3,mp2,truehd,dca,dts,flac,alac,opus,vorbis,pcm,wmav2,wmapro&subtitleCodec=*)")
+        }
 
         // 2. Add DirectPlay profile for MPEG-TS (HLS)
         profileParts.append("add-direct-play-profile(type=videoProfile&container=mpegts&videoCodec=hevc,h264&audioCodec=aac,ac3,eac3,mp3&subtitleCodec=*)")
@@ -423,8 +488,16 @@ private struct MetadataItem: Decodable {
 
 private struct MetadataMedia: Decodable {
     let Part: [MetadataPart]?
+    let width: Int?
 }
 
 private struct MetadataPart: Decodable {
     let key: String?
+}
+
+extension PlexStreamingManager {
+    /// The console is read during testing on a real Apple TV: account tokens never go into it.
+    static func withoutToken(_ text: String) -> String {
+        text.replacingOccurrences(of: #"(X-Plex-Token=)[^&\s"]+"#, with: "$1…", options: .regularExpression)
+    }
 }

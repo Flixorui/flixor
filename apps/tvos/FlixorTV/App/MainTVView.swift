@@ -44,6 +44,8 @@ struct MainTVView: View {
     @EnvironmentObject private var session: SessionManager
     @EnvironmentObject private var profileSettings: TVProfileSettings
     @EnvironmentObject private var watchlistController: TVWatchlistController
+    /// Plex or Stremio-only (Stage/Stremio/StageStremioMode.swift).
+    @ObservedObject private var appMode = AppModeStore.shared
     @StateObject private var homeViewModel = TVHomeViewModel()
     @StateObject private var showsLibraryViewModel = TVLibraryViewModel()
     @StateObject private var moviesLibraryViewModel = TVLibraryViewModel()
@@ -54,17 +56,47 @@ struct MainTVView: View {
     @State private var comingSoonMessage: String?
     @State private var comingSoonDismissTask: Task<Void, Never>?
 
+    /// The old sidebar tabs stay reachable with `-legacyShell` while screens move to the new UI.
+    private var usesStageShell: Bool {
+        !ProcessInfo.processInfo.arguments.contains("-legacyShell")
+    }
+
+    private var effectivePhase: AppState.Phase {
+        #if DEBUG
+        // UI tests: show the new UI with demo data in a simulator that is not signed in.
+        if StageDemo.isEnabled, appState.phase == .unauthenticated { return .authenticated }
+        #endif
+        return appState.phase
+    }
+
     var body: some View {
         ZStack {
             // Main content varies by app phase
             Group {
-                switch appState.phase {
+                switch effectivePhase {
                 case .linking:
                     Color.black.ignoresSafeArea() // block background
                 case .unauthenticated:
-                    // Show settings by default when not signed in
-                    TVSettingsView()
+                    if usesStageShell && !FlixorCore.shared.isPlexAuthenticated {
+                        // Sign in with Plex, or continue without it (the Mac's mode chooser).
+                        // Signed in but with no server reached, Settings still opens to pick one.
+                        StageWelcomeView()
+                    } else {
+                        // Show settings by default when not signed in
+                        TVSettingsView()
+                    }
                 case .authenticated:
+                    if usesStageShell {
+                        // The rebuilt UI: floating top bar, focus stage Home.
+                        StageShellView(
+                            homeViewModel: homeViewModel,
+                            libraryViewModel: moviesLibraryViewModel,
+                            myListViewModel: myListViewModel,
+                            searchViewModel: searchViewModel
+                        )
+                        // Switching between Plex and Stremio-only rebuilds the screens.
+                        .id(appMode.mode)
+                    } else {
                     TabView(selection: sidebarSelectionBinding) {
                         Tab(
                             MainTVDestination.home.title,
@@ -148,6 +180,7 @@ struct MainTVView: View {
                                 .transition(.opacity.combined(with: .move(edge: .top)))
                         }
                     }
+                    }
                 }
             }
         }
@@ -156,6 +189,7 @@ struct MainTVView: View {
         .task {
             // Establish initial phase after session restore
             await updatePhaseFromSession()
+            await connectServerIfSignedInWithoutOne()
         }
         .fullScreenCover(isPresented: Binding(
             get: { appState.phase == .linking },
@@ -168,6 +202,10 @@ struct MainTVView: View {
             .environmentObject(appState)
         }
         .onChange(of: session.isAuthenticated) { authed in
+            Task { await updatePhaseFromSession() }
+        }
+        .onChange(of: appMode.mode) { _, _ in
+            session.updateFromFlixorCore()
             Task { await updatePhaseFromSession() }
         }
         .onChange(of: profileSettings.showNewPopularTab) { _ in
@@ -188,8 +226,8 @@ struct MainTVView: View {
             selected = .home
             appState.selectedDestination = .home
             dispatchHomeFocusHandoff()
-            // Ensure a current Plex server is selected
-            await ensurePlexServerSelected()
+            // Ensure a current Plex server is selected (there is none in Stremio-only mode)
+            if !isStremioOnlyMode { await ensurePlexServerSelected() }
         }
     }
 
@@ -253,8 +291,22 @@ struct MainTVView: View {
         #endif
     }
 
+    /// Signed in to Plex on an earlier run, but no server was reached then
+    /// (or the saved one is gone): find one that answers now.
+    private func connectServerIfSignedInWithoutOne() async {
+        let core = FlixorCore.shared
+        guard core.isPlexAuthenticated, !core.isPlexServerConnected else { return }
+        guard let servers = try? await core.getPlexServers() else { return }
+        let ordered = servers.filter(\.owned) + servers.filter { !$0.owned }
+        guard let match = await PlexEndpointPicker.firstReachable(among: ordered) else { return }
+        _ = try? await core.connectToPlexServerWithUri(match.server, uri: match.endpoint.uri)
+        await session.restoreSession()
+        await updatePhaseFromSession()
+    }
+
     private func ensurePlexServerSelected() async {
         do {
+            if FlixorCore.shared.isPlexServerConnected { return }
             let servers = try await APIClient.shared.getPlexServers()
             if let first = servers.first(where: { $0.owned == true }) ?? servers.first {
                 _ = try? await APIClient.shared.setCurrentPlexServer(serverId: first.id)

@@ -53,10 +53,14 @@ struct FlixorTVApp: App {
                 )
                 .task {
                     // Initialize FlixorCore first (restore tokens/services)
-                    _ = await FlixorCore.shared.initialize()
+                    // DEBUG `-stageNoPlex`: start as a fresh install would (StageStremioMode.swift).
+                    if !StageAppMode.skipsStoredPlexSession { _ = await FlixorCore.shared.initialize() }
                     // Restore session on app launch
                     await session.restoreSession()
+                    StageTopShelf.shared.start()
                 }
+                // Top Shelf Play and Display (flixor://play, flixor://details).
+                .onOpenURL { url in StageTopShelfLinks.shared.open(url) }
                 .onChange(of: profileSettings.tmdbLanguage) { _ in
                     Task { await applyTMDBLanguagePolicy() }
                 }

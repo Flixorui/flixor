@@ -124,6 +124,11 @@ struct PlayerTrack: Identifiable, Hashable {
     let codec: String?
     let isDefault: Bool
     let isSelected: Bool
+    /// Added with sub-add (an addon subtitle), not part of the file.
+    var isExternal: Bool = false
+    var isForced: Bool = false
+    /// Channels / bitrate summary mpv reports for audio ("5.1", "stereo").
+    var channels: String? = nil
 
     var displayName: String {
         if let title, !title.isEmpty {
@@ -137,4 +142,14 @@ struct PlayerTrack: Identifiable, Hashable {
         }
         return "Track \(id)"
     }
+}
+
+/// A chapter of the playing file (mpv chapter-list).
+struct PlayerChapter: Hashable, Identifiable {
+    let index: Int
+    let title: String?
+    /// Start, seconds.
+    let time: Double
+
+    var id: Int { index }
 }

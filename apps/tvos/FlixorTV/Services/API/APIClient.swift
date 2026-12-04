@@ -1128,8 +1128,12 @@ class APIClient: ObservableObject {
             throw APIError.serverError("Server not found")
         }
 
-        // Connect to the server via FlixorCore
-        _ = try await FlixorCore.shared.connectToPlexServer(server)
+        // Test every address of the server at once and connect on the best
+        // one that answers (see PlexEndpointPicker).
+        guard let endpoint = await PlexEndpointPicker.bestEndpoint(for: server) else {
+            throw APIError.serverError("\(server.name) did not answer on any of its addresses")
+        }
+        _ = try await FlixorCore.shared.connectToPlexServerWithUri(server, uri: endpoint.uri)
 
         return SimpleMessageResponse(message: "Connected to \(server.name)", serverId: serverId)
     }

@@ -31,6 +31,8 @@ class AVKitPlayerController: ObservableObject, PlayerController {
     private var plexToken: String?
     private var currentRatingKey: String?
     private var hasRetriedWithTranscode: Bool = false
+    /// The item that already reported readyToPlay (and was auto-played).
+    private weak var readyItem: AVPlayerItem?
 
     // MARK: - Published State
 
@@ -40,6 +42,8 @@ class AVKitPlayerController: ObservableObject, PlayerController {
     @Published private(set) var isPaused: Bool = true
     @Published private(set) var volume: Double = 100.0
     @Published private(set) var hdrMode: HDRMode = .sdr
+    /// Plex's decision for the item playing ("Direct Stream by Plex"); nil for direct addresses.
+    @Published private(set) var plexModeLabel: String?
 
     // MARK: - Callbacks
 
@@ -77,7 +81,7 @@ class AVKitPlayerController: ObservableObject, PlayerController {
         // Add time observer (updates every 0.5s)
         let interval = CMTime(seconds: 0.5, preferredTimescale: CMTimeScale(NSEC_PER_SEC))
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
-            self?.currentTime = time.seconds
+            MainActor.assumeIsolated { self?.currentTime = time.seconds }
         }
 
         state = .ready
@@ -86,27 +90,34 @@ class AVKitPlayerController: ObservableObject, PlayerController {
     // MARK: - Playback Control
 
     func loadFile(_ url: String) {
-        print("📺 [AVKit] Loading: \(url)")
+        loadFile(url, headers: [:])
+    }
+
+    /// - Parameter headers: request headers for a direct address (addon sources).
+    func loadFile(_ url: String, headers: [String: String]) {
+        print("📺 [AVKit] Loading \(url.hasPrefix("plex:") ? url : (URL(string: url)?.host ?? "address"))")
         state = .loading
+        plexModeLabel = nil
 
         // Accept either `plex:<ratingKey>` IDs or metadata URLs.
         if url.hasPrefix("plex:") || url.contains("/library/metadata/") {
             loadPlexContent(url)
         } else {
-            loadDirectURL(url)
+            loadDirectURL(url, headers: headers)
         }
     }
 
-    private func loadDirectURL(_ urlString: String) {
+    private func loadDirectURL(_ urlString: String, headers: [String: String]) {
         guard let url = URL(string: urlString) else {
             print("❌ [AVKit] Invalid URL: \(urlString)")
             state = .error(NSError(domain: "AVKit", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid URL"]))
             return
         }
 
-        print("▶️ [AVKit] DirectPlay: \(url.lastPathComponent)")
-
-        let asset = AVURLAsset(url: url)
+        // Request headers go with every request the asset makes.
+        let asset = headers.isEmpty
+            ? AVURLAsset(url: url)
+            : AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
         let item = AVPlayerItem(asset: asset)
 
         setupPlayerItem(item)
@@ -134,36 +145,11 @@ class AVKitPlayerController: ObservableObject, PlayerController {
 
         Task {
             do {
-                // Resolve server connection from FlixorCore-backed API facade.
-                let api = APIClient.shared
-                let servers = try await api.getPlexServers()
-                guard let activeServer = servers.first(where: { $0.isActive == true }) else {
-                    throw NSError(domain: "AVKit", code: -1, userInfo: [NSLocalizedDescriptionKey: "No active Plex server configured"])
-                }
-
-                print("📡 [AVKit] Using server: \(activeServer.name)")
-
-                let connectionsResponse = try await api.getPlexConnections(serverId: activeServer.id)
-                let connections = connectionsResponse.connections
-
-                // Prefer local connection, fall back to first available
-                guard let selectedConnection = connections.first(where: { $0.local == true }) ?? connections.first else {
-                    throw NSError(domain: "AVKit", code: -1, userInfo: [NSLocalizedDescriptionKey: "No Plex server connection available"])
-                }
-
-                let baseUrl = selectedConnection.uri.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                // Server, the connection the app is using, and its token (shared with mpv and AetherEngine).
+                let connection = try await StagePlexPlayback.resolveConnection(errorDomain: "AVKit")
+                let baseUrl = connection.baseUrl
+                let token = connection.token
                 print("📡 [AVKit] Server URL: \(baseUrl)")
-
-                // Get Plex access token
-                let authServers = try await api.getPlexAuthServers()
-                guard let serverWithToken = authServers.first(where: {
-                    $0.clientIdentifier == activeServer.id ||
-                    $0.clientIdentifier == activeServer.machineIdentifier
-                }), let token = serverWithToken.token as String? else {
-                    throw NSError(domain: "AVKit", code: -1, userInfo: [NSLocalizedDescriptionKey: "Could not get Plex access token"])
-                }
-
-                print("📡 [AVKit] Got access token")
 
                 // Store for cleanup
                 self.plexBaseUrl = baseUrl
@@ -204,12 +190,14 @@ class AVKitPlayerController: ObservableObject, PlayerController {
 
         switch decision.method {
         case .directPlay(let url):
+            plexModeLabel = "Direct Play"
             print("▶️ [AVKit] DirectPlay (Original Quality)")
             print("   Video: \(decision.videoDecision) (\(decision.videoCodec))")
             print("   Audio: \(decision.audioDecision) (\(decision.audioCodec))")
             finalURLString = url
 
         case .directStream(let url):
+            plexModeLabel = "Direct Stream by Plex"
             print("📡 [AVKit] DirectStream (Container remux, no transcoding)")
             print("   Video: \(decision.videoDecision) (\(decision.videoCodec))")
             print("   Audio: \(decision.audioDecision) (\(decision.audioCodec))")
@@ -230,6 +218,7 @@ class AVKitPlayerController: ObservableObject, PlayerController {
             }
 
         case .transcode(let url):
+            plexModeLabel = "Transcoded by Plex"
             print("🔄 [AVKit] Transcode (Re-encoding to H.264/AAC for compatibility)")
             print("   Video: \(decision.videoCodec) → H.264 (transcoding)")
             print("   Audio: \(decision.audioCodec) → \(decision.audioDecision == "copy" ? decision.audioCodec + " (copy)" : "AAC (transcoding)")")
@@ -328,13 +317,6 @@ class AVKitPlayerController: ObservableObject, PlayerController {
             }
             .store(in: &cancellables)
 
-        // Observe loaded time ranges (for buffering state)
-        item.publisher(for: \.loadedTimeRanges)
-            .sink { [weak self] _ in
-                // Could update buffering state here
-            }
-            .store(in: &cancellables)
-
         // Detect HDR
         detectHDRMode(from: item)
     }
@@ -352,7 +334,7 @@ class AVKitPlayerController: ObservableObject, PlayerController {
             let asset = item.asset
             if asset is AVURLAsset {
                 let urlAsset = asset as! AVURLAsset
-                print("📁 [AVKit] Asset URL: \(urlAsset.url.absoluteString)")
+                print("📁 [AVKit] Asset host: \(urlAsset.url.host ?? "local")")
             }
 
             // Try to load all tracks (video + audio) for debugging
@@ -386,18 +368,16 @@ class AVKitPlayerController: ObservableObject, PlayerController {
 
                 // Get track properties (these are synchronous)
                 let trackID = track.trackID
-                let isEnabled = track.isEnabled
-                print("   Track ID: \(trackID), Enabled: \(isEnabled)")
+                print("   Track ID: \(trackID)")
 
                 // Load format descriptions for HDR detection
                 if let formatDescriptions = try? await track.load(.formatDescriptions) {
                     print("   Format descriptions: \(formatDescriptions.count)")
 
                     for description in formatDescriptions {
-                        let formatDesc = description as! CMFormatDescription
+                        let formatDesc = description
 
                         // Log codec info
-                        let mediaType = CMFormatDescriptionGetMediaType(formatDesc)
                         let mediaSubType = CMFormatDescriptionGetMediaSubType(formatDesc)
                         let codecString = String(format: "%c%c%c%c",
                             (mediaSubType >> 24) & 0xff,
@@ -466,8 +446,10 @@ class AVKitPlayerController: ObservableObject, PlayerController {
 
         let time = CMTime(seconds: seconds, preferredTimescale: CMTimeScale(NSEC_PER_SEC))
         player.seek(to: time) { [weak self] finished in
-            if finished {
-                self?.state = self?.isPaused == true ? .paused : .playing
+            guard finished else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.state = self.isPaused ? .paused : .playing
             }
         }
     }
@@ -731,6 +713,9 @@ class AVKitPlayerController: ObservableObject, PlayerController {
     private func handleItemStatus(_ status: AVPlayerItem.Status) {
         switch status {
         case .readyToPlay:
+            // Once per item: a later readyToPlay (after a seek) must not undo a pause.
+            guard let current = playerItem, current !== readyItem else { return }
+            readyItem = current
             print("✅ [AVKit] Ready to play")
 
             // Log track information now that item is ready
@@ -764,6 +749,7 @@ class AVKitPlayerController: ObservableObject, PlayerController {
             let error = playerItem?.error
             print("❌ [AVKit] Failed: \(error?.localizedDescription ?? "Unknown error")")
             state = .error(error ?? NSError(domain: "AVKit", code: -1))
+            onEvent?("file-error")
 
         case .unknown:
             break

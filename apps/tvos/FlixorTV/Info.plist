@@ -18,11 +18,26 @@
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>xyz.flixor.tv</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>flixor</string>
+			</array>
+		</dict>
+	</array>
 	<key>UIAppFonts</key>
 	<array>
 		<string>Fonts/InterVariable.ttf</string>
 		<string>Fonts/OpenSansVariable.ttf</string>
 		<string>Fonts/DMSansVariable.ttf</string>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
 	</array>
 </dict>
 </plist>

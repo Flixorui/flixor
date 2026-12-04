@@ -1,0 +1,1 @@
+../../../../../macos/FlixorMac/Services/DetailsSectionsStore.swift

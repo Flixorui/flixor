@@ -1,0 +1,1 @@
+../../../../../macos/FlixorMac/Models/StreamingAvailabilityModels.swift

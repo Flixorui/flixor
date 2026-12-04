@@ -3,7 +3,7 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 63;
+	objectVersion = 77;
 	objects = {
 
 /* Begin PBXBuildFile section */
@@ -36,10 +36,12 @@
 		2B2C2D2E2F30000300010001 /* TVLibraryViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B2C2D2E2F30000300010000 /* TVLibraryViewModel.swift */; };
 		2B2C2D2E2F30000500010001 /* TVLibraryFilterBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B2C2D2E2F30000500010000 /* TVLibraryFilterBar.swift */; };
 		310ACFAAFC31514D62D9A3E2 /* TVDetailsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4F2C8722FA2BA6702E97881 /* TVDetailsView.swift */; };
-		380772CD32E04768C780512E /* DesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D507523162726478CEECCED /* DesignTokens.swift */; };
+		380772CD32E04768C780512E /* TVLegacyTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D507523162726478CEECCED /* TVLegacyTokens.swift */; };
 		3C3D3E3F3F40000100010001 /* Skeletons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C3D3E3F3F40000100010000 /* Skeletons.swift */; };
 		40994DD1426412F21A0FC395 /* PlayerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 546DF9EC3092DB28DF47B277 /* PlayerController.swift */; };
 		48C257F2BB22944EBA58BDC1 /* FlixorKit in Frameworks */ = {isa = PBXBuildFile; productRef = 053E11F404F57C6E7904947B /* FlixorKit */; };
+		AE7A0E000000000000000001 /* FlixorAether in Frameworks */ = {isa = PBXBuildFile; productRef = AE7A0E000000000000000002 /* FlixorAether */; };
+		AE7A0E000000000000000004 /* FlixorAether in Embed Frameworks */ = {isa = PBXBuildFile; productRef = AE7A0E000000000000000002 /* FlixorAether */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		48E547380669970236CE69C3 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C0092F3794E12E5F2884741E /* Assets.xcassets */; };
 		4B1DF129332C935C8FB472B3 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D18BCB551C52B6EF378D089 /* AppState.swift */; };
 		4D4E4F4F4F50000100010001 /* Shimmer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4E4F4F4F50000100010000 /* Shimmer.swift */; };
@@ -94,9 +96,12 @@
 		D10000000000000000000005 /* TVTrailer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000015 /* TVTrailer.swift */; };
 		E089E4E7EB1F43D781D42DD2 /* UltraBlurGradientBackground.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56116A558CCA485F8D0934B0 /* UltraBlurGradientBackground.swift */; };
 		F6856300E4C815027BDE6733 /* PlayerBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7142CD0619D6F21B1723390F /* PlayerBackend.swift */; };
+		7055E1F00000000000000001 /* TopShelf.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 7055E1F00000000000000002 /* TopShelf.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		7055E1F00000000000000003 /* TVServices.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7055E1F00000000000000004 /* TVServices.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		F1A9E00000000000000B0001 /* Flixor.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Flixor.xcconfig; sourceTree = "<group>"; };
 		1A1C1D1E1F20000100010000 /* TVDetailsTabsBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVDetailsTabsBar.swift; sourceTree = "<group>"; };
 		1A1C1D1E1F20000300010000 /* TVMetaPill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVMetaPill.swift; sourceTree = "<group>"; };
 		1A1C1D1E1F20000500010000 /* TVRatingsStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVRatingsStrip.swift; sourceTree = "<group>"; };
@@ -123,7 +128,7 @@
 		79CA2D70E4A73517E82D3A26 /* AVKitPlayerController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AVKitPlayerController.swift; sourceTree = "<group>"; };
 		8027AFA9FD3E569E95633108 /* FlixorTVApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlixorTVApp.swift; sourceTree = "<group>"; };
 		8A9616674FFAC797B4B00C38 /* PlexStreamingManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PlexStreamingManager.swift; sourceTree = "<group>"; };
-		8D507523162726478CEECCED /* DesignTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignTokens.swift; sourceTree = "<group>"; };
+		8D507523162726478CEECCED /* TVLegacyTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVLegacyTokens.swift; sourceTree = "<group>"; };
 		9D18BCB551C52B6EF378D089 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		A10000000000000000000011 /* MPVPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MPVPlayerView.swift; sourceTree = "<group>"; };
 		A10000000000000000000012 /* MPVPlayerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MPVPlayerViewController.swift; sourceTree = "<group>"; };
@@ -184,7 +189,55 @@
 		D10000000000000000000015 /* TVTrailer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVTrailer.swift; sourceTree = "<group>"; };
 		D3B483312332111548480C95 /* FlixorKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = FlixorKit; path = ../../shared/FlixorKit; sourceTree = SOURCE_ROOT; };
 		F4F2C8722FA2BA6702E97881 /* TVDetailsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TVDetailsView.swift; sourceTree = "<group>"; };
+		7055E1F00000000000000002 /* TopShelf.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TopShelf.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		7055E1F00000000000000004 /* TVServices.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = TVServices.framework; path = System/Library/Frameworks/TVServices.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
+
+/* Begin PBXContainerItemProxy section */
+		7055E1F00000000000000005 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EB18984BE7390DB16DABD9FF /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7055E1F00000000000000006;
+			remoteInfo = TopShelf;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		AE7A0E000000000000000005 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				AE7A0E000000000000000004 /* FlixorAether in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7055E1F00000000000000007 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				7055E1F00000000000000001 /* TopShelf.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		7055E1F00000000000000008 /* Exceptions for "TopShelf" folder in "TopShelf" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+				TopShelf.entitlements,
+			);
+			target = 7055E1F00000000000000006 /* TopShelf */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		60833E86CE82BE16AB911373 /* Frameworks */ = {
@@ -194,12 +247,45 @@
 				48C257F2BB22944EBA58BDC1 /* FlixorKit in Frameworks */,
 				C8C170392E9F24490069DAD7 /* Nuke in Frameworks */,
 				A1000000000000000000000C /* MPVKit-GPL in Frameworks */,
+				AE7A0E000000000000000001 /* FlixorAether in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7055E1F00000000000000009 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7055E1F00000000000000003 /* TVServices.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
 
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		F1A9E00000000000000A0001 /* Stage */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Stage;
+			sourceTree = "<group>";
+		};
+		7055E1F0000000000000000A /* TopShelf */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				7055E1F00000000000000008 /* Exceptions for "TopShelf" folder in "TopShelf" target */,
+			);
+			path = TopShelf;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
 /* Begin PBXGroup section */
+		F1A9E00000000000000B0002 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				F1A9E00000000000000B0001 /* Flixor.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
 		1A1C1D1E1F20000D00010000 /* Components */ = {
 			isa = PBXGroup;
 			children = (
@@ -239,6 +325,7 @@
 			isa = PBXGroup;
 			children = (
 				A4B42D166FB2D68A1B927884 /* FlixorTV.app */,
+				7055E1F00000000000000002 /* TopShelf.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -316,7 +403,9 @@
 			isa = PBXGroup;
 			children = (
 				86D9C76A8E562862682EE298 /* FlixorTV */,
+				7055E1F0000000000000000A /* TopShelf */,
 				E77B3E5AF37C0BDE8BC0197D /* Packages */,
+				7055E1F0000000000000000B /* Frameworks */,
 				2E80A1657223959690B4D45B /* Products */,
 			);
 			sourceTree = "<group>";
@@ -324,7 +413,7 @@
 		85C3A10F3B32F5AFB1E035D7 /* Theme */ = {
 			isa = PBXGroup;
 			children = (
-				8D507523162726478CEECCED /* DesignTokens.swift */,
+				8D507523162726478CEECCED /* TVLegacyTokens.swift */,
 				A20000000000000000000011 /* TVAppearanceTypes.swift */,
 				A20000000000000000000012 /* TVThemePalette.swift */,
 				A20000000000000000000013 /* TVTypography.swift */,
@@ -357,7 +446,9 @@
 				C0092F3794E12E5F2884741E /* Assets.xcassets */,
 				A409FFB5441617D6FD5F3F05 /* FlixorTV.xcodeproj */,
 				6D6DB6CA3ABEE2740792235F /* Info.plist */,
+				F1A9E00000000000000B0002 /* Config */,
 				4DE18658CB336B32CB53030A /* App */,
+				F1A9E00000000000000A0001 /* Stage */,
 				85C3A10F3B32F5AFB1E035D7 /* Theme */,
 				A30000000000000000000040 /* Focus */,
 				A20000000000000000000040 /* Resources */,
@@ -533,6 +624,14 @@
 			name = Packages;
 			sourceTree = "<group>";
 		};
+		7055E1F0000000000000000B /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				7055E1F00000000000000004 /* TVServices.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -543,20 +642,50 @@
 				3CD6D78989E1327B802CB082 /* Sources */,
 				D6A4BD0CE51BC106239765D0 /* Resources */,
 				60833E86CE82BE16AB911373 /* Frameworks */,
+				AE7A0E000000000000000005 /* Embed Frameworks */,
+				7055E1F00000000000000007 /* Embed Foundation Extensions */,
+				F1A9E00000000000000B0003 /* Bundle Live TV Lineup (personal build) */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				7055E1F0000000000000000C /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				F1A9E00000000000000A0001 /* Stage */,
 			);
 			name = FlixorTV;
 			packageProductDependencies = (
 				053E11F404F57C6E7904947B /* FlixorKit */,
 				C8C170382E9F24490069DAD7 /* Nuke */,
 				A10000000000000000000031 /* MPVKit-GPL */,
+				AE7A0E000000000000000002 /* FlixorAether */,
 			);
 			productName = FlixorTV;
 			productReference = A4B42D166FB2D68A1B927884 /* FlixorTV.app */;
 			productType = "com.apple.product-type.application";
+		};
+		7055E1F00000000000000006 /* TopShelf */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7055E1F0000000000000000D /* Build configuration list for PBXNativeTarget "TopShelf" */;
+			buildPhases = (
+				7055E1F0000000000000000E /* Sources */,
+				7055E1F00000000000000009 /* Frameworks */,
+				7055E1F0000000000000000F /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				7055E1F0000000000000000A /* TopShelf */,
+			);
+			name = TopShelf;
+			packageProductDependencies = (
+			);
+			productName = TopShelf;
+			productReference = 7055E1F00000000000000002 /* TopShelf.appex */;
+			productType = "com.apple.product-type.tv-app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -581,12 +710,14 @@
 				3D891FE5C2F3875CF39B6A30 /* XCLocalSwiftPackageReference "../../shared/FlixorKit" */,
 				C8C170372E9F24490069DAD7 /* XCRemoteSwiftPackageReference "Nuke" */,
 				A10000000000000000000030 /* XCRemoteSwiftPackageReference "MPVKit" */,
+				AE7A0E000000000000000003 /* XCLocalSwiftPackageReference "Packages/FlixorAether" */,
 			);
 			productRefGroup = 2E80A1657223959690B4D45B /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
 				49B7259D0F85176EFF29FFD2 /* FlixorTV */,
+				7055E1F00000000000000006 /* TopShelf */,
 			);
 		};
 /* End PBXProject section */
@@ -604,7 +735,32 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7055E1F0000000000000000F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		F1A9E00000000000000B0003 /* Bundle Live TV Lineup (personal build) */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle Live TV Lineup (personal build)";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# Personal build only: bundle the curated Live TV lineup that xtream-web exports on this Mac.\nDEST=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/curated-lineup.json\"\ncase \" $SWIFT_ACTIVE_COMPILATION_CONDITIONS \" in\n  *\" FLIXOR_LIVE_TV \"*) ;;\n  *) rm -f \"$DEST\"; exit 0 ;;\nesac\nSRC=\"${FLIXOR_LIVE_TV_LINEUP:-$HOME/Library/Application Support/Flixor/LiveTV/curated-lineup.json}\"\nif [ -f \"$SRC\" ]; then\n  cp \"$SRC\" \"$DEST\"\nelse\n  echo \"warning: Live TV lineup not found at $SRC. Run the xtream-web lineup export, then build again.\"\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		3CD6D78989E1327B802CB082 /* Sources */ = {
@@ -612,7 +768,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				4B1DF129332C935C8FB472B3 /* AppState.swift in Sources */,
-				380772CD32E04768C780512E /* DesignTokens.swift in Sources */,
+				380772CD32E04768C780512E /* TVLegacyTokens.swift in Sources */,
 				A20000000000000000000111 /* TVAppearanceTypes.swift in Sources */,
 				A20000000000000000000112 /* TVThemePalette.swift in Sources */,
 				A20000000000000000000113 /* TVTypography.swift in Sources */,
@@ -693,19 +849,36 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7055E1F0000000000000000E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		7055E1F0000000000000000C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7055E1F00000000000000006 /* TopShelf */;
+			targetProxy = 7055E1F00000000000000005 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		3B4F1C4BB21245186016499E /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = F1A9E00000000000000B0001 /* Flixor.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				ASSETCATALOG_COMPILER_LAUNCHIMAGE_NAME = LaunchImage;
+				CODE_SIGN_ENTITLEMENTS = FlixorTV/FlixorTV.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = GGZ5B2R5VP;
-				INFOPLIST_FILE = FlixorTV/Info.plist;
+				INFOPLIST_FILE = "$(FLIXOR_INFOPLIST_FILE)";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -792,14 +965,16 @@
 		};
 		F4F4D4DEDDFFBC90E33856CB /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = F1A9E00000000000000B0001 /* Flixor.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				ASSETCATALOG_COMPILER_LAUNCHIMAGE_NAME = LaunchImage;
+				CODE_SIGN_ENTITLEMENTS = FlixorTV/FlixorTV.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = GGZ5B2R5VP;
-				INFOPLIST_FILE = FlixorTV/Info.plist;
+				INFOPLIST_FILE = "$(FLIXOR_INFOPLIST_FILE)";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -891,6 +1066,65 @@
 			};
 			name = Debug;
 		};
+		7055E1F00000000000000010 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = TopShelf/TopShelf.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = GGZ5B2R5VP;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = TopShelf/Info.plist;
+				LD_ENTRY_POINT = _NSExtensionMain;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.flixor.tv.TopShelf;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SDKROOT = appletvos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = 3;
+				TVOS_DEPLOYMENT_TARGET = 18.0;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+			};
+			name = Debug;
+		};
+		7055E1F00000000000000011 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = TopShelf/TopShelf.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = GGZ5B2R5VP;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = TopShelf/Info.plist;
+				LD_ENTRY_POINT = _NSExtensionMain;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.flixor.tv.TopShelf;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SDKROOT = appletvos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = 3;
+				TVOS_DEPLOYMENT_TARGET = 18.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -912,12 +1146,25 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		7055E1F0000000000000000D /* Build configuration list for PBXNativeTarget "TopShelf" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7055E1F00000000000000010 /* Debug */,
+				7055E1F00000000000000011 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
 		3D891FE5C2F3875CF39B6A30 /* XCLocalSwiftPackageReference "../../shared/FlixorKit" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = ../../shared/FlixorKit;
+		};
+		AE7A0E000000000000000003 /* XCLocalSwiftPackageReference "Packages/FlixorAether" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/FlixorAether;
 		};
 /* End XCLocalSwiftPackageReference section */
 
@@ -949,6 +1196,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A10000000000000000000030 /* XCRemoteSwiftPackageReference "MPVKit" */;
 			productName = "MPVKit-GPL";
+		};
+		AE7A0E000000000000000002 /* FlixorAether */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AE7A0E000000000000000003 /* XCLocalSwiftPackageReference "Packages/FlixorAether" */;
+			productName = FlixorAether;
 		};
 		C8C170382E9F24490069DAD7 /* Nuke */ = {
 			isa = XCSwiftPackageProductDependency;

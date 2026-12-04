@@ -332,6 +332,9 @@ struct TVMyListView: View {
         case .both:
             text = "Plex + Trakt"
             color = Color.green.opacity(0.88)
+        case .local:
+            text = "This Apple TV"
+            color = Color.gray.opacity(0.92)
         }
 
         return Text(text)
