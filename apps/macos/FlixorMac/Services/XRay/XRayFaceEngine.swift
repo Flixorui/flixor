@@ -46,6 +46,10 @@ final class XRayFaceEngine {
         let config = MLModelConfiguration()
         // The Neural Engine or GPU; the player keeps the GPU busy, Core ML balances it.
         config.computeUnits = .all
+        #if targetEnvironment(simulator)
+        // Simulators (the Apple TV one used for testing) have no Neural Engine or GPU path.
+        config.computeUnits = .cpuOnly
+        #endif
         model = try MLModel(contentsOf: modelURL, configuration: config)
         inputName = model.modelDescription.inputDescriptionsByName.keys.first ?? "face"
         outputName = model.modelDescription.outputDescriptionsByName.keys.first ?? "embedding"
@@ -71,6 +75,13 @@ final class XRayFaceEngine {
     func faces(in image: CGImage, minSide: CGFloat = XRayFaceEngine.minFaceSide) -> [XRayDetectedFace] {
         let width = CGFloat(image.width), height = CGFloat(image.height)
         let request = VNDetectFaceLandmarksRequest()
+        #if targetEnvironment(simulator)
+        // Vision can't create its default inference context in a simulator: run on the CPU.
+        if let cpu = MLComputeDevice.allComputeDevices.first(where: { if case .cpu = $0 { return true }; return false }),
+           let stages = try? request.supportedComputeStageDevices.keys {
+            for stage in stages { request.setComputeDevice(cpu, for: stage) }
+        }
+        #endif
         let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
         do {
             try handler.perform([request])

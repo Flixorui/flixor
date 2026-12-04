@@ -7,6 +7,9 @@
 //
 
 import Foundation
+#if os(tvOS)
+import FlixorKit // MediaItem lives in FlixorKit on the Apple TV.
+#endif
 
 // MARK: - Home rows
 
@@ -237,6 +240,13 @@ extension MediaItem {
         type == "episode" && (viewOffset ?? 0) <= 0
     }
 
+    /// Title used for alphabetical sorting: the show for episodes.
+    var continueWatchingSortTitle: String {
+        type == "episode" ? (grandparentTitle ?? title) : title
+    }
+
+    // The Apple TV app compiles this file too; its MediaItem lacks the fields below.
+    #if os(macOS)
     /// A "Recently Added" card that stands in for several (or one) new episodes
     /// of a show (HomeViewModel.groupEpisodesBySeries). Its id is the show's,
     /// so watch-state actions on it would hit the whole show: never offer
@@ -251,11 +261,6 @@ extension MediaItem {
         (type == "movie" || type == "episode") && !isGroupedRecentlyAddedShow
     }
 
-    /// Title used for alphabetical sorting: the show for episodes.
-    var continueWatchingSortTitle: String {
-        type == "episode" ? (grandparentTitle ?? title) : title
-    }
-
     /// Copy with the resume point cleared, for "Start Over".
     func withoutResumePoint() -> MediaItem {
         MediaItem(
@@ -268,4 +273,5 @@ extension MediaItem {
             mediaIndex: mediaIndex, media: media, editionTitle: editionTitle
         )
     }
+    #endif
 }

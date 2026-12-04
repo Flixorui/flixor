@@ -102,6 +102,12 @@ enum AIWhyService {
             let key = entry.mediaType == .movie ? "movie:\(id)" : "tv:\(id)"
             if seen[key] == nil { seen[key] = Seen(title: entry.title, rating: nil, started: entry.positionMs > 0 && entry.positionMs < entry.durationMs * 9 / 10) }
         }
+        #if os(tvOS)
+        // The Apple TV keeps its watch state in Plex.
+        for entry in await StageAskPlexData.watchedTitles() where seen[entry.key] == nil {
+            seen[entry.key] = Seen(title: entry.title, rating: entry.rating, started: entry.started)
+        }
+        #endif
         let result = seen
         await MainActor.run { taste = (result, Date()) }
         return result

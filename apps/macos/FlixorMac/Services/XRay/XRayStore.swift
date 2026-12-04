@@ -41,7 +41,12 @@ actor XRayStore {
     private var engineLoaded = false
 
     private init() {
+        #if os(tvOS)
+        // A real Apple TV gives apps no Application Support folder to write to; the cache folder is the place.
+        let support = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        #else
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        #endif
         base = support.appendingPathComponent("Flixor/XRay", isDirectory: true)
         try? FileManager.default.createDirectory(at: base.appendingPathComponent("faces"), withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: base.appendingPathComponent("titles"), withIntermediateDirectories: true)

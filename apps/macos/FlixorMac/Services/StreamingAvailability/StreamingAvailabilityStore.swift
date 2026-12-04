@@ -15,6 +15,9 @@
 
 import Foundation
 import Combine
+#if os(tvOS)
+import FlixorKit
+#endif
 
 @MainActor
 final class StreamingAvailabilityStore: ObservableObject {

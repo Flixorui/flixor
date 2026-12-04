@@ -11,7 +11,7 @@
 //
 
 import Foundation
-#if canImport(FoundationModels)
+#if canImport(FoundationModels) && !os(tvOS)
 import FoundationModels
 #endif
 
@@ -507,7 +507,7 @@ private struct OpenAIEngine {
 struct AppleEngine {
     /// nil when the on-device model can be used, else why not.
     static var availability: String? {
-        #if canImport(FoundationModels)
+        #if canImport(FoundationModels) && !os(tvOS)
         if #available(macOS 26.0, *) {
             switch SystemLanguageModel.default.availability {
             case .available: return nil
@@ -526,7 +526,7 @@ struct AppleEngine {
 
     func generateJSON(_ req: AIStructuredRequest) async throws -> Data {
         if let why = Self.availability { throw AIError.unavailable(why) }
-        #if canImport(FoundationModels)
+        #if canImport(FoundationModels) && !os(tvOS)
         if #available(macOS 26.0, *) {
             let root = Self.dynamicSchema(req.schema, name: "Result")
             let schema = try GenerationSchema(root: root, dependencies: [])
@@ -544,7 +544,7 @@ struct AppleEngine {
     func chat(instructions: String, history: [AIChatTurn], tools: [AITool],
               onText: @escaping @Sendable (String) async -> Void = { _ in }) async throws -> String {
         if let why = Self.availability { throw AIError.unavailable(why) }
-        #if canImport(FoundationModels)
+        #if canImport(FoundationModels) && !os(tvOS)
         if #available(macOS 26.0, *) {
             let appleTools: [any Tool] = try tools.map { tool in
                 AppleDynamicTool(
@@ -573,7 +573,7 @@ struct AppleEngine {
         throw AIError.unavailable(String(localized: "Apple Intelligence needs macOS 26 or later."))
     }
 
-    #if canImport(FoundationModels)
+    #if canImport(FoundationModels) && !os(tvOS)
     @available(macOS 26.0, *)
     static func dynamicSchema(_ schema: AISchema, name: String) -> DynamicGenerationSchema {
         switch schema {
@@ -601,7 +601,7 @@ struct AppleEngine {
 }
 
 
-#if canImport(FoundationModels)
+#if canImport(FoundationModels) && !os(tvOS)
 /// A FoundationModels tool whose arguments are described at runtime.
 @available(macOS 26.0, *)
 private struct AppleDynamicTool: Tool {

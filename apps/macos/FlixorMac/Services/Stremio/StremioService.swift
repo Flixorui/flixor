@@ -5,7 +5,9 @@
 //  Native Stremio addon, streams, and subtitles service for macOS.
 //
 
+#if canImport(AppKit)
 import AppKit
+#endif
 import Foundation
 
 struct StremioError: LocalizedError {
@@ -356,10 +358,12 @@ actor StremioService {
         return URL(string: normalized.replacingOccurrences(of: "manifest.json", with: "configure"))
     }
 
+    #if canImport(AppKit)
     func openAddonConfigureURL(for addon: StremioAddonManifest) {
         guard let url = getAddonConfigureURL(for: addon) else { return }
         NSWorkspace.shared.open(url)
     }
+    #endif
 
     func canResolveId(requestType: StremioRequestType, contentId: String) async -> Bool {
         let installed = await getInstalledAddons()

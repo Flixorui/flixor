@@ -194,6 +194,7 @@ actor MediaIdentityResolver {
         return id
     }
 
+    #if os(macOS)
     /// The TMDB movie/show behind any MediaItem. Episodes and seasons resolve to
     /// their show. Nil when nothing can be matched.
     func tmdbIdentity(for item: MediaItem) async -> (id: Int, mediaType: TMDBMediaType)? {
@@ -215,4 +216,5 @@ actor MediaIdentityResolver {
         }
         return nil
     }
+    #endif
 }

@@ -19,7 +19,12 @@ struct MyBlurayCache {
     static let shared = MyBlurayCache()
 
     let directory: URL = {
+        #if os(tvOS)
+        // tvOS apps keep no Application Support; their cache folder is the place.
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        #else
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        #endif
         return base.appendingPathComponent("Flixor/MyBluray", isDirectory: true)
     }()
 

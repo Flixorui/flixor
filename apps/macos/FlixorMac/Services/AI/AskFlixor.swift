@@ -192,7 +192,12 @@ final class AskFlixorModel: ObservableObject {
 
     private static func fileURL(_ key: String) -> URL {
         let safe = key.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" ? $0 : "_" }
+        #if os(tvOS)
+        // A real Apple TV gives apps no Application Support folder to write to; the cache folder is the place.
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        #else
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        #endif
         return base.appendingPathComponent("Flixor/AskFlixor/\(String(safe)).json")
     }
 
@@ -849,7 +854,13 @@ actor AskToolbox {
     private func searchLibrary(_ data: Data) async -> String {
         note(String(localized: "your Plex library"))
         let query = Self.args(data)["query"] as? String ?? ""
-        let hits = Array(await plexMatches(query).prefix(8))
+        let found = Array(await plexMatches(query).prefix(8))
+        #if os(tvOS)
+        // A question with no title in it ("funny and short"): the Apple TV also matches genres and length.
+        let hits = found.isEmpty ? ((try? JSONDecoder().decode([PlexHit].self, from: await StageAskPlexData.libraryMatchesJSON(query))) ?? []) : found
+        #else
+        let hits = found
+        #endif
         guard !hits.isEmpty else { return "Nothing in the Plex library matches \"\(query)\" (or no Plex library is connected)." }
         let posters = await MainActor.run {
             hits.map { ImageService.shared.plexImageURL(path: $0.thumb, width: 120, height: 180) }
@@ -893,6 +904,13 @@ actor AskToolbox {
             rows.append(["ref": "tmdb:\(type):\(id)", "title": entry.title, "year": entry.year ?? 0, "type": type])
             await rememberTMDB(id: id, type: type)
         }
+        #if os(tvOS)
+        // The Apple TV's watchlist is the plex.tv one (My List).
+        for entry in await StageAskPlexData.watchlist() where !rows.contains(where: { ($0["ref"] as? String) == entry.ref }) {
+            rows.append(entry.row)
+            await rememberTMDB(id: entry.tmdbId, type: entry.type)
+        }
+        #endif
         return rows.isEmpty ? "The watchlist is empty." : Self.json(rows)
     }
 
@@ -1011,6 +1029,15 @@ actor AskToolbox {
                 rows.append(row)
             }
         }
+        #if os(tvOS)
+        // The Apple TV keeps its watch state in Plex.
+        if rows.isEmpty {
+            for entry in await StageAskPlexData.history() {
+                rows.append(entry.row)
+                remember(entry.card)
+            }
+        }
+        #endif
         return rows.isEmpty ? "No watch history yet." : Self.json(rows)
     }
 

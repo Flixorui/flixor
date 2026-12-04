@@ -196,8 +196,13 @@ final class LiveTVStore: ObservableObject {
 
     nonisolated private static let catalogTTL: TimeInterval = 30 * 60   // snapshot-cache.ts default
     nonisolated static var supportDirectory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Flixor/LiveTV", isDirectory: true)
+        #if os(tvOS)
+        // A real Apple TV gives apps no Application Support folder to write to; the cache folder is the place.
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        #else
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        #endif
+        return base.appendingPathComponent("Flixor/LiveTV", isDirectory: true)
     }
     nonisolated static var rulesURL: URL { supportDirectory.appendingPathComponent("curated-lineup.json") }
 

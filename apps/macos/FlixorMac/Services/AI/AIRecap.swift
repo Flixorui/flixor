@@ -43,6 +43,11 @@ enum AIRecapService {
             if let s = entry.seasonNumber, let e = entry.episodeNumber { consider(s, e) }
         }
 
+        #if os(tvOS)
+        // The Apple TV keeps its watch state in Plex.
+        if let (s, e) = await StageAskPlexData.lastWatchedEpisode(tmdbId: tmdbId) { consider(s, e) }
+        #endif
+
         let trakt = await FlixorCore.shared.trakt
         var finished = false
         if await trakt.isAuthenticated,
