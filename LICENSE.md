@@ -1,37 +1,3 @@
-Flixor Public License (AGPL-3.0 with Non‑Commercial & Public‑Source Addendum)
-
-Summary (non‑binding)
-- Base license: GNU AGPL v3.0 (strong copyleft for network services)
-- Additional restrictions by the rightsholder:
-  - Non‑Commercial: You may not use this software for commercial purposes without prior written permission from the copyright holder.
-  - Public‑Source: If you deploy, host, provide access to, or otherwise make this software (or a modified version) available to others over a network, you must make your complete corresponding source code publicly accessible in a publicly reachable repository under this same license, at the time of making it available (not merely on request).
-- For commercial licensing, contact: dev@flixor.xyz
-
-Important note
-- These additional terms mean this license is NOT an OSI‑approved open source license. If you require OSI compliance, use standard AGPL‑3.0 without the addendum (contact us to discuss).
-
-Additional Terms (legally binding)
-The Program is licensed under the terms of the GNU Affero General Public License version 3 (AGPL‑3.0) reproduced below, with the following additional terms imposed by the copyright holder pursuant to a custom licensing grant. To the extent of any conflict between these Additional Terms and the AGPL‑3.0, these Additional Terms control.
-
-1) Non‑Commercial Use Only
-   You may not use the Program, in whole or in part, for any Commercial Use without prior written permission from the copyright holder. “Commercial Use” means use intended for or directed toward commercial advantage, monetary compensation, revenue generation, or internal business operations of a for‑profit entity, including but not limited to providing the Program as a hosted service (SaaS), operating it for paying users, using it to provide paid services, or distributing it in or with commercial products.
-
-2) Public‑Source Requirement for Network Use
-   If you deploy, host, or otherwise make the Program or any work based on the Program available to others over a network, you must, at the time you make it available, make the complete corresponding source code of your instance and modifications publicly accessible in a publicly reachable repository, under this same license. Providing source only upon request is not sufficient to satisfy this term.
-
-3) No Additional Field‑of‑Use Restrictions by Downstream
-   You may not impose any additional terms or technological measures that alter, limit, or conflict with these Additional Terms when you convey or make available the Program or any work based on it.
-
-4) Trademarks
-   This license does not grant any rights in the trademarks, trade names, or logos of the copyright holder, except as necessary for reasonable and customary use in describing the origin of the Program.
-
-5) Commercial Licensing
-   Commercial licensing is available upon request. Contact: dev@flixor.xyz
-
-—
-
-Full text of the GNU Affero General Public License v3.0 (AGPL‑3.0)
-
                     GNU AFFERO GENERAL PUBLIC LICENSE
                        Version 3, 19 November 2007
 
@@ -651,5 +617,3 @@ Program, unless a warranty or assumption of liability accompanies a
 copy of the Program in return for a fee.
 
                      END OF TERMS AND CONDITIONS
-
-

@@ -204,7 +204,7 @@ Contributions are welcome! Please read our contributing guidelines before submit
 
 ## License
 
-Distributed under the GPL-3.0 License. See `LICENSE` for more information.
+Distributed under the GNU Affero General Public License v3.0 (AGPL-3.0). See [LICENSE.md](LICENSE.md) for the full text.
 
 ## Star History
 
@@ -226,4 +226,4 @@ Distributed under the GPL-3.0 License. See `LICENSE` for more information.
 [issues-shield]: https://img.shields.io/github/issues/Flixorui/flixor.svg?style=for-the-badge
 [issues-url]: https://github.com/Flixorui/flixor/issues
 [license-shield]: https://img.shields.io/github/license/Flixorui/flixor.svg?style=for-the-badge
-[license-url]: http://www.gnu.org/licenses/gpl-3.0.en.html
+[license-url]: https://www.gnu.org/licenses/agpl-3.0.en.html
