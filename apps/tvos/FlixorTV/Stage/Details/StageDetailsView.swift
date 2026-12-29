@@ -172,6 +172,8 @@ struct StageDetailsView: View {
             StagePillButton(title: "Trailer", systemImage: "film", focused: focused)
         case .sources:
             StagePillButton(title: "Sources", systemImage: "square.3.layers.3d", focused: focused)
+        case .copies:
+            StagePillButton(title: "Play From", systemImage: "server.rack", focused: focused)
         case .catchUp, .ask:
             StageAIActionPill(action: action, catchUpTitle: controller.ai.catchUpTitle, focused: focused, compact: controller.actions.count >= 6)
         case .request:
@@ -182,13 +184,15 @@ struct StageDetailsView: View {
     @ViewBuilder private var title: some View {
         if let logo = controller.logoURL {
             let scale = controller.trailerShowing ? StageMetrics.quietTitleScale : 1
-            CachedAsyncImage(url: logo, contentMode: .fit, showsErrorView: false) { titleText }
-                .frame(width: 620 * scale, height: 200 * scale, alignment: .bottomLeading)
-                .shadow(color: .black.opacity(0.55), radius: 18, x: 0, y: 4)
-                .animation(StageMotion.settle, value: controller.trailerShowing)
+            // The logo takes the room its own shape needs, so what sits above it (the library chip)
+            // rests on it: a wide, low logo is not left with empty space over it.
+            StageFitted(within: CGSize(width: 620 * scale, height: 200 * scale)) {
+                CachedAsyncImage(url: logo, contentMode: .fit, showsErrorView: false) { titleText }
+            }
+            .shadow(color: .black.opacity(0.55), radius: 18, x: 0, y: 4)
+            .animation(StageMotion.settle, value: controller.trailerShowing)
         } else {
-            titleText
-                .scaleEffect(controller.trailerShowing ? StageMetrics.quietTitleScale : 1, anchor: .bottomLeading)
+            StageShrunk(to: controller.trailerShowing ? StageMetrics.quietTitleScale : 1) { titleText }
                 .animation(StageMotion.settle, value: controller.trailerShowing)
         }
     }
@@ -638,6 +642,54 @@ struct StageDetailsView: View {
 }
 
 // MARK: - Pieces
+
+/// Offers its content at most `within`, and is as large as the content then is (a fixed frame
+/// would keep the whole box, used or not).
+struct StageFitted: Layout {
+    let within: CGSize
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let size = content.sizeThatFits(ProposedViewSize(within))
+        return CGSize(width: min(size.width, within.width), height: min(size.height, within.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.minX, y: bounds.maxY), anchor: .bottomLeading, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+/// Content drawn smaller from its bottom leading corner, taking only the room it then fills
+/// (a scale effect alone keeps the full-size room).
+struct StageShrunk<Content: View>: View {
+    let scale: CGFloat
+    let content: Content
+
+    init(to scale: CGFloat, @ViewBuilder content: () -> Content) {
+        self.scale = scale
+        self.content = content()
+    }
+
+    var body: some View {
+        Room(scale: scale) { content.scaleEffect(scale, anchor: .bottomLeading) }
+    }
+
+    private struct Room: Layout {
+        let scale: CGFloat
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            guard let content = subviews.first else { return .zero }
+            let size = content.sizeThatFits(proposal)
+            return CGSize(width: size.width * scale, height: size.height * scale)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            // At its full size, from the bottom leading corner: the scale effect brings it into the room.
+            let full = scale > 0 ? CGSize(width: bounds.width / scale, height: bounds.height / scale) : bounds.size
+            subviews.first?.place(at: CGPoint(x: bounds.minX, y: bounds.maxY), anchor: .bottomLeading, proposal: ProposedViewSize(full))
+        }
+    }
+}
 
 /// The Mac's availability chip (`DetailsAvailabilityBadge`) at TV scale.
 struct StageAvailabilityChip: View {

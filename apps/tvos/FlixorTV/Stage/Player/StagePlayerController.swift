@@ -306,6 +306,7 @@ final class StagePlayerController: ObservableObject, StageScreen, StageDescribin
         extra += " aspect=\(session.aspect.rawValue)\(session.aspect == .zoom ? String(format: "%g", session.zoomFactor) : "")"
         if session.showStats { extra += " stats=on" }
         if session.engineFallbackUsed { extra += " fallback=mpv" }
+        if let server = session.plexServerName { extra += " server=\(server.replacingOccurrences(of: " ", with: "_"))" }
         if scrubTime != nil { extra += preview.readout }
         if panel == .options { extra += " info=\(session.nowPlaying?.lines.count ?? 0)" }
         return "\(place) state=\(state) t=\(Int(session.currentTime)) dur=\(Int(session.effectiveDuration)) \(session.engineSummary) engine=\(session.engine.backend.shortName)\(extra)"

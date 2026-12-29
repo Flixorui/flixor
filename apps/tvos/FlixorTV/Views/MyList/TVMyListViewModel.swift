@@ -387,7 +387,7 @@ final class TVMyListViewModel: ObservableObject {
         }
 
         if let ratingKey, !ratingKey.isEmpty {
-            return ratingKey.hasPrefix("plex:") ? ratingKey : "plex:\(ratingKey)"
+            return PlexRef.prefixed(ratingKey)
         }
 
         return UUID().uuidString

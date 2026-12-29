@@ -114,7 +114,7 @@ final class StageTopShelf {
         return TopShelfSnapshot(style: style, sections: sections, featured: heroes)
     }
 
-    static func dedupeKey(_ id: String) -> String { id.hasPrefix("plex:") ? String(id.dropFirst(5)) : id }
+    static func dedupeKey(_ id: String) -> String { PlexRef.isPlex(id) ? String(id.dropFirst(PlexRef.scheme.count)) : id }
 
     /// Recently Added rows are named after their library on Home ("Movies").
     static func sectionTitle(_ row: StageHomeController.Row) -> String {

@@ -105,7 +105,7 @@ enum PlexDiscMatcher {
             return abs(hitYear - year) <= 1
         }
         guard let best else { return nil }
-        return MediaItem(id: "plex:\(best.ratingKey)", title: best.title ?? title, type: "movie", thumb: best.thumb, art: best.art,
+        return MediaItem(id: PlexRef.id(ratingKey: best.ratingKey), title: best.title ?? title, type: "movie", thumb: best.thumb, art: best.art,
                          year: best.year, rating: nil, duration: nil, viewOffset: nil, summary: best.summary,
                          grandparentTitle: nil, grandparentThumb: nil, grandparentArt: nil, parentIndex: nil, index: nil)
     }
@@ -185,8 +185,8 @@ extension MediaIdentityResolver {
         var plexKey: String?
         var tmdb: Int?
         var imdb: String?
-        if id.hasPrefix("plex:") {
-            plexKey = String(id.dropFirst(5))
+        if PlexRef.isPlex(id) {
+            plexKey = PlexRef.scopedKey(of: id)
         } else if id.hasPrefix("tmdb:") {
             let parts = id.split(separator: ":")
             if parts.count == 3 { tmdb = Int(parts[2]) }
@@ -200,7 +200,7 @@ extension MediaIdentityResolver {
                     tmdb = Int(addonId.split(separator: ":").last ?? "")
                 }
             }
-        } else if !id.isEmpty, id.allSatisfy(\.isNumber) {
+        } else if PlexRef.isKey(id) {
             plexKey = id
         }
         if let tmdb { return (tmdb, mediaType) }

@@ -80,6 +80,9 @@ final class TVSearchViewModel: ObservableObject {
 
     private let api = APIClient.shared
     private var searchTask: Task<Void, Never>?
+    /// Plex results by kind (1 movies, 2 shows), and the requests still waiting for a slower server.
+    private var plexByType: [Int: [SearchResult]] = [:]
+    private var plexFillIn: [Int: Task<Void, Never>] = [:]
     private var cancellables = Set<AnyCancellable>()
 
     private var includeTmdbInSearch: Bool {
@@ -290,6 +293,9 @@ final class TVSearchViewModel: ObservableObject {
     private func performSearch(query: String) async {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
+            plexFillIn.values.forEach { $0.cancel() }
+            plexFillIn = [:]
+            plexByType = [:]
             plexResults = []
             tmdbMovies = []
             tmdbShows = []
@@ -300,30 +306,27 @@ final class TVSearchViewModel: ObservableObject {
         }
 
         searchTask?.cancel()
+        plexFillIn.values.forEach { $0.cancel() }
+        plexFillIn = [:]
+        plexByType = [:]
 
         searchTask = Task {
             isLoading = true
             defer { isLoading = false }
 
-            var plex: [SearchResult] = []
             var movies: [SearchResult] = []
             var shows: [SearchResult] = []
             var genreIds = Set<Int>()
             var plexProviderFailures = 0
             var tmdbFailed = false
 
-            await withTaskGroup(of: (items: [SearchResult], failed: Bool).self) { group in
-                // No Plex section in Stremio-only mode (SearchViewModel.enabledSections on the Mac).
-                guard !isStremioOnlyMode else { return }
-                group.addTask { await self.searchPlex(query: trimmed, type: 1) }
-                group.addTask { await self.searchPlex(query: trimmed, type: 2) }
-
-                for await row in group {
-                    plex.append(contentsOf: row.items)
-                    if row.failed {
-                        plexProviderFailures += 1
-                    }
-                }
+            // No Plex section in Stremio-only mode (SearchViewModel.enabledSections on the Mac).
+            if !isStremioOnlyMode {
+                // Each returns with what the quick servers found; a slower server adds to it later.
+                async let movieSearch = searchPlex(query: trimmed, type: 1)
+                async let showSearch = searchPlex(query: trimmed, type: 2)
+                let (movieFailed, showFailed) = await (movieSearch, showSearch)
+                plexProviderFailures = (movieFailed ? 1 : 0) + (showFailed ? 1 : 0)
             }
 
             if includeTmdbInSearch {
@@ -338,7 +341,7 @@ final class TVSearchViewModel: ObservableObject {
             }
 
             guard !Task.isCancelled else { return }
-            plexResults = plex
+            plexResults = (plexByType[1] ?? []) + (plexByType[2] ?? [])
             tmdbMovies = movies
             tmdbShows = shows
             searchMode = .results
@@ -356,18 +359,35 @@ final class TVSearchViewModel: ObservableObject {
         await searchTask?.value
     }
 
-    private func searchPlex(query: String, type: Int) async -> (items: [SearchResult], failed: Bool) {
-        do {
-            let response: [PlexSearchItem] = try await api.get(
-                "/api/plex/search",
-                queryItems: [
-                    URLQueryItem(name: "query", value: query),
-                    URLQueryItem(name: "type", value: String(type))
-                ]
-            )
+    /// Searches every Plex server. Returns once the quick servers have answered (true: none did),
+    /// with the results in `plexByType`; a slower server's results are added to the list when they come.
+    private func searchPlex(query: String, type: Int) async -> Bool {
+        plexFillIn[type]?.cancel()
+        let stream: AsyncStream<APIClient.PlexSnapshot<PlexSearchItem>> = api.plexSearchSnapshots(query: query, type: type)
+        return await withCheckedContinuation { (first: CheckedContinuation<Bool, Never>) in
+            plexFillIn[type] = Task { @MainActor [weak self] in
+                var answered = false
+                for await snapshot in stream {
+                    guard let self, !Task.isCancelled else { break }
+                    let results = await self.mapPlexSearch(snapshot.items, type: type)
+                    guard !Task.isCancelled else { break }
+                    self.plexByType[type] = results
+                    if !answered {
+                        answered = true
+                        first.resume(returning: snapshot.failed)
+                    } else if self.searchMode == .results {
+                        self.plexResults = (self.plexByType[1] ?? []) + (self.plexByType[2] ?? [])
+                    }
+                }
+                if !answered { first.resume(returning: true) }
+            }
+        }
+    }
 
+    private func mapPlexSearch(_ response: [PlexSearchItem], type: Int) async -> [SearchResult] {
+        do {
             let items = response.prefix(20)
-            let results = await withTaskGroup(of: (String, SearchResult).self) { group in
+            let results = await withTaskGroup(of: (String, SearchResult).self, returning: [SearchResult].self) { group in
                 for item in items {
                     let edition = extractEditionTitle(from: item.Media)
                     group.addTask {
@@ -386,7 +406,7 @@ final class TVSearchViewModel: ObservableObject {
                             return (
                                 ratingKey,
                                 SearchResult(
-                                    id: "plex:\(ratingKey)",
+                                    id: PlexRef.id(ratingKey: ratingKey),
                                     title: item.title ?? "",
                                     type: type == 1 ? .movie : .tv,
                                     imageURL: imageURL,
@@ -409,7 +429,7 @@ final class TVSearchViewModel: ObservableObject {
                         }
 
                         let result = SearchResult(
-                            id: "plex:\(ratingKey)",
+                            id: PlexRef.id(ratingKey: ratingKey),
                             title: item.title ?? "",
                             type: type == 1 ? .movie : .tv,
                             imageURL: imageURL,
@@ -431,12 +451,10 @@ final class TVSearchViewModel: ObservableObject {
                     mapped.append(result)
                 }
 
-                let dictionary = Dictionary(uniqueKeysWithValues: mapped)
+                let dictionary: [String: SearchResult] = Dictionary(mapped, uniquingKeysWith: { first, _ in first })
                 return items.compactMap { dictionary[$0.ratingKey] }
             }
-            return (results, false)
-        } catch {
-            return ([], true)
+            return results
         }
     }
 

@@ -239,7 +239,7 @@ final class TVLibraryViewModel: ObservableObject {
     }
 
     func openCollection(_ collection: CollectionEntry) async {
-        guard let plexServer = FlixorCore.shared.plexServer else {
+        guard FlixorCore.shared.plexServer != nil else {
             errorMessage = "No active Plex server connected."
             return
         }
@@ -248,7 +248,8 @@ final class TVLibraryViewModel: ObservableObject {
         defer { isLoading = false }
 
         do {
-            let items = try await plexServer.getCollectionItems(ratingKey: collection.id, size: 200)
+            // The collection's key says which server it is on.
+            let items = try await APIClient.shared.plexCollectionItems(keys: [collection.id], size: 200)
             let mapped = items.map { mapPlexMedia($0) }
             self.items = mapped
             self.visibleItems = mapped
@@ -426,9 +427,9 @@ final class TVLibraryViewModel: ObservableObject {
         var media = metadata.toMediaItem()
 
         // Ensure unique id includes library ratingKey prefix
-        if !media.id.hasPrefix("plex:") {
+        if !PlexRef.isPlex(media.id) {
             media = MediaItem(
-                id: "plex:\(media.id)",
+                id: PlexRef.id(ratingKey: media.id),
                 title: media.title,
                 type: media.type,
                 thumb: media.thumb,
@@ -460,7 +461,7 @@ final class TVLibraryViewModel: ObservableObject {
 
     private func mapPlexMedia(_ metadata: FlixorKit.PlexMediaItem) -> LibraryEntry {
         let baseId = metadata.ratingKey ?? metadata.key ?? UUID().uuidString
-        let prefixedId = baseId.hasPrefix("plex:") ? baseId : "plex:\(baseId)"
+        let prefixedId = PlexRef.prefixed(baseId)
         let media = MediaItem(
             id: prefixedId,
             title: metadata.title ?? "Unknown",

@@ -215,7 +215,7 @@ final class StageHomeController: ObservableObject, StageTab {
         if let rowsOverride {
             let built = rowsOverride()
             let rowsChanged = built != rows
-            if rowsChanged { rows = built }
+            if rowsChanged { replaceRows(built) }
             isLoading = built.isEmpty
             if rowIndex >= rows.count { rowIndex = max(0, rows.count - 1) }
             if !rows.isEmpty, mode == .hero { mode = .rows }
@@ -231,7 +231,7 @@ final class StageHomeController: ObservableObject, StageTab {
         let heroes = heroItems(from: available)
 
         let rowsChanged = built != rows
-        if rowsChanged { rows = built }
+        if rowsChanged { replaceRows(built) }
         if heroes != heroItems {
             heroItems = heroes
             heroIndex = min(heroIndex, max(0, heroes.count - 1))
@@ -242,6 +242,36 @@ final class StageHomeController: ObservableObject, StageTab {
         if !rows.isEmpty, mode == .hero, !settings.showHeroSection { mode = .rows }
         if stageItem == nil || rowsChanged { followFocus(immediately: stageItem == nil) }
         publishTopShelf()  // Stage/TopShelf/StageTopShelf.swift
+    }
+
+    /// The focused row while a refresh has it out of the list (replaceRows).
+    private var rowAway: (id: String, since: Date)?
+
+    /// New rows under the viewer (a slower Plex server answered, a row was refreshed): focus stays on
+    /// the row and the card it was on, wherever they are now. A card whose title is now played from
+    /// another server's copy has a new id; the view model knows the two are one title.
+    private func replaceRows(_ built: [Row]) {
+        let old = rows
+        // The row the viewer is on. A refresh can take that row away for a moment (its servers are
+        // asked again): it is remembered until it is back, or until the viewer moves.
+        var focusedRow = currentRow?.id
+        if let away = rowAway, Date().timeIntervalSince(away.since) < 30 { focusedRow = away.id }
+        rows = built
+        if let focusedRow, let index = built.firstIndex(where: { $0.id == focusedRow }) {
+            if index != rowIndex { rowIndex = index }
+            rowAway = nil
+        } else if let focusedRow, mode == .rows, rowAway?.id != focusedRow {
+            rowAway = (focusedRow, Date())
+        }
+        for row in old {
+            guard let column = columns[row.id], row.items.indices.contains(column),
+                  let now = built.first(where: { $0.id == row.id }) else { continue }
+            let id = row.items[column].id
+            if now.items.indices.contains(column), now.items[column].id == id { continue }
+            if let index = now.items.firstIndex(where: { viewModel.sameTitle($0.id, id) }), index != column {
+                columns[row.id] = index
+            }
+        }
     }
 
     // MARK: StageScreen
@@ -267,6 +297,7 @@ final class StageHomeController: ObservableObject, StageTab {
     }
 
     func move(_ direction: RemoteDirection) -> MoveOutcome {
+        rowAway = nil
         // VoiceOver names the row after a move up or down, not along a row.
         spokenEntersRow = !direction.isHorizontal
         switch mode {
@@ -341,6 +372,7 @@ final class StageHomeController: ObservableObject, StageTab {
     }
 
     func back() -> Bool {
+        rowAway = nil
         guard mode == .rows else { return false }
         if showsHero {
             withAnimation(StageMotion.rowTravel) { mode = .hero }

@@ -118,15 +118,15 @@ final class StageTopShelfLinks {
     }
 
     static func plexRatingKey(_ id: String) -> String? {
-        let key = id.hasPrefix("plex:") ? String(id.dropFirst(5)) : id
-        return !key.isEmpty && key.allSatisfy(\.isNumber) ? key : nil
+        let key = PlexRef.scopedKey(id)
+        return PlexRef.isKey(key) ? key : nil
     }
 
-    /// Waits up to 15 s for the server connection on a cold launch.
+    /// Waits up to 15 s for the title's server to connect on a cold launch (`key` may be a scoped key).
     private func plexMetadata(_ key: String) async -> FlixorKit.PlexMediaItem? {
         for _ in 0..<30 {
-            if let server = FlixorCore.shared.plexServer {
-                return try? await server.getMetadata(ratingKey: key, bypassCache: true)
+            if let target = try? APIClient.shared.plexTarget(key) {
+                return (try? await target.service.getMetadata(ratingKey: target.key, bypassCache: true)).map(target.scoped)
             }
             try? await Task.sleep(nanoseconds: 500_000_000)
         }

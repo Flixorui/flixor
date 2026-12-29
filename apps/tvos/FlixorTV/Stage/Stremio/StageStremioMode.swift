@@ -177,7 +177,6 @@ extension StageSettingsController {
             self?.refresh()
             Task {
                 await SessionManager.shared.disconnectPlex()
-                self?.servers = []
                 self?.plexMessage = nil
                 self?.refresh()
             }

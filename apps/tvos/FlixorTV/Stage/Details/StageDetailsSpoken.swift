@@ -70,6 +70,7 @@ extension StageDetailsController: StageSpeaking {
         case .trailer: name = "Trailer"
         case .request: name = requestTitle
         case .sources: name = "Sources"
+        case .copies: name = "Play From, \(viewModel.preferredCopy?.serverName ?? "")"
         case .catchUp: name = "Catch Up"
         case .ask: name = "Ask Flixor"
         }

@@ -99,6 +99,12 @@ class TVDetailsViewModel: ObservableObject {
     @Published var episodes: [Episode] = []
     @Published var episodesLoading: Bool = false
     @Published var onDeck: Episode?
+    // Every file of the title on the account's Plex servers, best first (PlexCopies): one entry when
+    // one server has it as one file.
+    @Published var copies: [PlexCopy] = []
+    /// The copy the viewer picked on this visit ("Play From").
+    @Published var chosenCopyId: String?
+    private var copiesTask: Task<Void, Never>?
     // Extras (trailers)
     @Published var extras: [Extra] = []
     @Published var trailers: [TVTrailer] = []
@@ -365,6 +371,10 @@ class TVDetailsViewModel: ObservableObject {
         selectedSeasonKey = nil
         episodes = []
         onDeck = nil
+        copiesTask?.cancel()
+        forgetPickedFiles()
+        copies = []
+        chosenCopyId = nil
         extras = []
         trailers = []
         versions = []
@@ -427,8 +437,7 @@ class TVDetailsViewModel: ObservableObject {
                     try await fetchTMDBDetails(media: media, id: tid, skipPlexMapping: false)
                 }
             } else {
-                let isPrefixed = item.id.hasPrefix("plex:")
-                let rk = isPrefixed ? String(item.id.dropFirst(5)) : item.id
+                let rk = PlexRef.scopedKey(item.id)
                 do {
                     try await loadPlexMetadata(ratingKey: rk, fallbackItem: item)
                 } catch {
@@ -503,7 +512,8 @@ class TVDetailsViewModel: ObservableObject {
         extractImdbId(from: meta.Guid)
         addBadge("Plex")
         plexRatingKey = rk
-        playableId = "plex:\(rk)"
+        playableId = PlexRef.id(ratingKey: rk)
+        watchCopies(of: rk)
         applyPlaybackState(viewOffset: meta.viewOffset, viewCount: meta.viewCount, duration: meta.duration)
         await fetchExternalRatings(ratingKey: rk)
 
@@ -513,7 +523,12 @@ class TVDetailsViewModel: ObservableObject {
            let tid = tm.components(separatedBy: "://").last {
             tmdbId = tid
             plexGuid = tm
-            try await fetchTMDBDetails(media: mediaKind ?? "movie", id: tid, skipPlexMapping: true)
+            // Extras only: the title is in the library, so a TMDB failure must not stop its seasons loading.
+            do {
+                try await fetchTMDBDetails(media: mediaKind ?? "movie", id: tid, skipPlexMapping: true)
+            } catch {
+                print("[Details] TMDB details unavailable: \(error.localizedDescription)")
+            }
         }
 
         if profileSettings.tmdbEnrichMetadata, trailers.isEmpty {
@@ -882,8 +897,9 @@ class TVDetailsViewModel: ObservableObject {
 
         // Update VM with Plex mapping
         let rk = match.ratingKey
-        self.playableId = "plex:\(rk)"
+        self.playableId = PlexRef.id(ratingKey: rk)
         self.plexRatingKey = rk
+        self.watchCopies(of: rk)
         if let firstGuid = match.Guid?.compactMap({ $0.id }).first {
             self.plexGuid = firstGuid
         }
@@ -959,7 +975,8 @@ class TVDetailsViewModel: ObservableObject {
         extractImdbId(from: meta.Guid)
         addBadge("Plex")
         plexRatingKey = ratingKey
-        playableId = "plex:\(ratingKey)"
+        playableId = PlexRef.id(ratingKey: ratingKey)
+        watchCopies(of: ratingKey)
         applyPlaybackState(viewOffset: meta.viewOffset, viewCount: meta.viewCount, duration: meta.duration)
         await fetchExternalRatings(ratingKey: ratingKey)
 
@@ -1428,8 +1445,9 @@ class TVDetailsViewModel: ObservableObject {
         }
 
         addBadge("Plex")
-        playableId = "plex:\(ratingKey)"
+        playableId = PlexRef.id(ratingKey: ratingKey)
         plexRatingKey = ratingKey
+        watchCopies(of: ratingKey)
 
         // TMDB enhancement (optional)
         if let tm = meta.Guid?.compactMap({ $0.id }).first(where: { $0.contains("tmdb://") || $0.contains("themoviedb://") }),
@@ -1555,7 +1573,7 @@ class TVDetailsViewModel: ObservableObject {
     private func loadSeasonsAndEpisodes() async {
         await MainActor.run { self.episodesLoading = true }
         // Prefer Plex if mapped
-        if let pid = playableId, pid.hasPrefix("plex:"), let showKey = pid.split(separator: ":").last.map(String.init) {
+        if let pid = playableId, let showKey = PlexRef.scopedKey(of: pid) {
             await loadPlexSeasons(showKey: showKey)
             if seasons.isEmpty {
                 await MainActor.run { self.episodesLoading = false }
@@ -1566,7 +1584,11 @@ class TVDetailsViewModel: ObservableObject {
         }
     }
 
-    private func loadPlexSeasons(showKey: String) async {
+    private func loadPlexSeasons(showKey: String, keepSelection: Bool = false) async {
+        let pool = FlixorCore.shared.plexPool
+        let linked = pool.siblings(of: showKey)
+        isLoadingSeasons = true
+        defer { isLoadingSeasons = false }
         do {
             // Backend returns MediaContainer directly (not wrapped)
             struct MC: Codable {
@@ -1576,18 +1598,24 @@ class TVDetailsViewModel: ObservableObject {
             struct M: Codable { let ratingKey: String; let title: String }
             let ch: MC = try await api.get("/api/plex/dir/library/metadata/\(showKey)/children")
             let ss = (ch.Metadata ?? []).map { Season(id: $0.ratingKey, title: $0.title, source: "plex") }
+            // The show was found on another server while this was loading: list the seasons of both.
+            if pool.siblings(of: showKey) != linked {
+                await loadPlexSeasons(showKey: showKey, keepSelection: keepSelection)
+                return
+            }
+            let kept = keepSelection ? selectedSeasonKey.flatMap { key in ss.contains { $0.id == key } ? key : nil } : nil
             await MainActor.run {
                 self.seasons = ss
-                self.selectedSeasonKey = ss.first?.id
+                self.selectedSeasonKey = kept ?? ss.first?.id
             }
-            await loadPlexEpisodes(seasonKey: ss.first?.id)
+            await loadPlexEpisodes(seasonKey: kept ?? ss.first?.id)
             // On Deck
             do {
                 let od: MC = try await api.get("/api/plex/dir/library/metadata/\(showKey)/onDeck")
                 if let ep = od.Metadata?.first {
                     let image = ImageService.shared.plexImageURL(path: ep.ratingKey, width: 600, height: 338) // best-effort
                     await MainActor.run {
-                        self.onDeck = Episode(id: "plex:\(ep.ratingKey)", title: ep.title, overview: nil, image: image, durationMin: nil, progressPct: nil, viewOffset: nil, isWatched: false)
+                        self.onDeck = Episode(id: PlexRef.id(ratingKey: ep.ratingKey), title: ep.title, overview: nil, image: image, durationMin: nil, progressPct: nil, viewOffset: nil, isWatched: false)
                     }
                 }
             } catch {}
@@ -1606,7 +1634,14 @@ class TVDetailsViewModel: ObservableObject {
                 let size: Int?
             }
             struct ME: Codable { let ratingKey: String; let title: String; let summary: String?; let thumb: String?; let parentThumb: String?; let duration: Int?; let viewOffset: Int?; let viewCount: Int? }
+            let pool = FlixorCore.shared.plexPool
+            let linked = pool.siblings(of: seasonKey)
             let ch: MC = try await api.get("/api/plex/dir/library/metadata/\(seasonKey)/children?nocache=\(Date().timeIntervalSince1970)")
+            // The season was found on another server meanwhile: list the episodes of both.
+            if pool.siblings(of: seasonKey) != linked {
+                await loadPlexEpisodes(seasonKey: seasonKey)
+                return
+            }
             let eps: [Episode] = (ch.Metadata ?? []).map { e in
                 let url = ImageService.shared.plexImageURL(path: e.thumb ?? e.parentThumb, width: 600, height: 338)
                 let dur = e.duration.map { Int($0/60000) }
@@ -1640,7 +1675,7 @@ class TVDetailsViewModel: ObservableObject {
                     return progress < 0.02 || progress >= 0.98
                 }()
                 return Episode(
-                    id: "plex:\(e.ratingKey)",
+                    id: PlexRef.id(ratingKey: e.ratingKey),
                     title: e.title,
                     overview: e.summary,
                     image: url,
@@ -1666,14 +1701,104 @@ class TVDetailsViewModel: ObservableObject {
             let ratingKey: String
         }
 
+        // Watched becomes unwatched and the other way round; the other servers that have the title follow.
+        let unmark = isWatchedState
         do {
-            let _: SimpleOkResponse = try await api.post("/api/plex/scrobble", body: Payload(ratingKey: ratingKey))
-            isWatchedState = true
+            let _: SimpleOkResponse = try await api.post(unmark ? "/api/plex/unscrobble" : "/api/plex/scrobble", body: Payload(ratingKey: ratingKey))
+            isWatchedState = !unmark
             resumeViewOffset = nil
+            if isSeason || mediaKind == "tv", !episodes.isEmpty, let season = isSeason ? ratingKey : selectedSeasonKey {
+                await loadPlexEpisodes(seasonKey: season)
+            }
             return true
         } catch {
-            self.error = "Unable to mark this title as watched."
+            print("[Details] watched state not changed: \(error.localizedDescription)")
             return false
+        }
+    }
+
+    // MARK: - Copies on several servers
+
+    private var isLoadingSeasons = false
+
+    /// The copy Play starts: the viewer's pick, else the best one (Settings › Plex › Preferred Copy).
+    var preferredCopy: PlexCopy? { copies.first { $0.id == chosenCopyId } ?? copies.first }
+
+    /// A film or an episode with more than one file: on several servers, or as several versions on one.
+    var offersCopies: Bool {
+        copies.count > 1 && ["movie", "episode"].contains(copies[0].item.type ?? "")
+    }
+
+    /// "Play From": this copy plays for the rest of the visit.
+    func chooseCopy(_ id: String) {
+        chosenCopyId = id
+        applyPreferredCopy()
+    }
+
+    /// Play is about to start `copy`: the player takes that file of its entry (PlexVersions).
+    func willPlay(_ copy: PlexCopy) {
+        PlexVersions.pick(copy.versions > 1 ? copy.mediaIndex : nil, for: copy.playId)
+    }
+
+    /// The picks made for this title's entries end with the visit.
+    private func forgetPickedFiles() {
+        for copy in copies where copy.versions > 1 { PlexVersions.pick(nil, for: copy.playId) }
+    }
+
+    /// Looks for the title on the other servers; `copies` fills in as they answer.
+    private func watchCopies(of key: String) {
+        copiesTask?.cancel()
+        copies = []
+        copiesTask = Task { @MainActor [weak self] in
+            for await found in FlixorCore.shared.plexPool.copies(of: key) {
+                guard let self, !Task.isCancelled, self.plexRatingKey == key else { return }
+                await self.apply(copies: found, of: key)
+            }
+        }
+    }
+
+    private func apply(copies found: [PlexCopy], of key: String) async {
+        copies = found
+        guard found.count > 1 else {
+            // The title's own entry, asked afresh: where it was left may have changed since the page's
+            // (cached) details were read, on another device for one.
+            if let own = found.first?.item, own.type == "movie" || own.type == "episode" {
+                applyPlaybackState(viewOffset: own.viewOffset, viewCount: own.viewCount, duration: own.duration)
+            }
+            return
+        }
+        let pool = FlixorCore.shared.plexPool
+        switch found[0].item.type {
+        case "show":
+            // One show: the seasons and episodes of every server (PlexSiblings).
+            let before = pool.siblings(of: key)
+            pool.link(found.map(\.key))
+            if pool.siblings(of: key) != before, !isLoadingSeasons, !seasons.isEmpty {
+                await loadPlexSeasons(showKey: key, keepSelection: true)
+            }
+        case "season":
+            let before = pool.siblings(of: key)
+            pool.link(found.map(\.key))
+            if pool.siblings(of: key) != before, isSeason { await loadPlexEpisodes(seasonKey: key) }
+        default:
+            applyPreferredCopy()
+        }
+    }
+
+    /// Resume and watched state as the copy that plays will have them: where the title was last left
+    /// on any server, when that copy runs the same length.
+    private func applyPreferredCopy() {
+        guard offersCopies, let copy = preferredCopy else { return }
+        let progress = copies.latestProgress(for: copy) ?? copy.item
+        applyPlaybackState(viewOffset: progress.viewOffset, viewCount: progress.viewCount, duration: copy.item.duration)
+        // The page's badges describe its entry's first file: add what the file that plays has over it.
+        if copy.key != plexRatingKey || copy.mediaIndex != 0 {
+            if copy.quality.height >= 2000 { addBadge("4K") }
+            switch copy.quality.range {
+            case .dolbyVision: addBadge("Dolby Vision")
+            case .hdr, .hdr10Plus: if !badges.contains("Dolby Vision") { addBadge("HDR") }
+            case .sdr, nil: break
+            }
         }
     }
 

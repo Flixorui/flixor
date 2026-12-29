@@ -67,12 +67,23 @@ struct StageBrowseHeaderLine: View {
     var tabTotal: Int?
     @Environment(\.flixorTheme) private var theme
 
+    /// How wide each name is in the sliding strip, by its place on the line. Widths, not places:
+    /// a place moves with the strip, and the strip would then chase it.
+    @State private var tabWidths: [Int: CGFloat] = [:]
+    @State private var stripWidth: CGFloat = 0
+
     /// Four or more names start smaller; the names step down further if the
-    /// line still does not fit (many libraries).
+    /// line still does not fit. Past that the names slide like a row (many
+    /// libraries, or several servers).
     private var tabSizes: [CGFloat] {
         let first: CGFloat = (tabTotal ?? items.filter(\.isTab).count) >= 4 ? 40 : 46
-        return [first, 36, 32, 28].filter { $0 <= first }
+        return [first, 36, Self.stripSize].filter { $0 <= first }
     }
+
+    private static let stripSize: CGFloat = 32
+    /// How much of the name before shows, fading, once the strip has slid.
+    private static let stripPeek: CGFloat = 72
+    private static let stripFade: CGFloat = 56
 
     var body: some View {
         let indexed = Array(items.enumerated())
@@ -88,9 +99,12 @@ struct StageBrowseHeaderLine: View {
                         }
                     }
                 }
+                strip(tabs)
             }
             // The focus capsule's padding sits outside the text column.
             .padding(.leading, -20)
+            // The names get the line's width before the spacer does.
+            .layoutPriority(1)
             Spacer(minLength: 24)
             HStack(spacing: 14) {
                 ForEach(controls, id: \.element.id) { index, item in
@@ -111,6 +125,54 @@ struct StageBrowseHeaderLine: View {
         }
         .frame(height: StageBrowseHeaderMetrics.lineHeight)
     }
+
+    /// The names when they do not fit the line: the strip slides so the focused name (the current
+    /// one while focus is elsewhere) leads, as a row does; it stops when the last name reaches the
+    /// right edge. Names past either edge fade out.
+    private func strip(_ tabs: [(offset: Int, element: StageHeaderItem)]) -> some View {
+        let current = tabs.first { item in
+            if case .tab(_, _, true) = item.element.kind { return true }
+            return false
+        }
+        let target = tabs.first { $0.offset == focused } ?? current ?? tabs.first
+        let gap = Self.stripGap
+        let widths = tabs.map { tabWidths[$0.offset] ?? 0 }
+        let content = widths.reduce(0, +) + gap * CGFloat(max(0, tabs.count - 1))
+        let before = tabs.firstIndex { $0.offset == target?.offset } ?? 0
+        let start = widths.prefix(before).reduce(0, +) + gap * CGFloat(before)
+        let furthest = max(0, content - stripWidth)
+        let shift = start > 0 ? min(max(0, start - Self.stripPeek), furthest) : 0
+        let more = furthest - shift > 0.5
+        return Color.clear
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { stripWidth = $0 }
+            .overlay(alignment: .leading) {
+                HStack(alignment: .firstTextBaseline, spacing: gap) {
+                    ForEach(tabs, id: \.element.id) { index, item in
+                        tab(item, size: Self.stripSize, focused: focused == index)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { tabWidths[index] = $0 }
+                    }
+                }
+                .fixedSize()
+                .offset(x: -shift)
+            }
+            .mask {
+                // Room around the line for the focused name's growth and shadow, where no name fades.
+                HStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: shift > 0 ? Self.stripFade : 0)
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: more ? Self.stripFade : 0)
+                }
+                .padding(.vertical, -40)
+                .padding(.leading, shift > 0 ? 0 : -24)
+                .padding(.trailing, more ? 0 : -24)
+            }
+            .animation(StageMotion.rowSlide, value: shift)
+    }
+
+    private static let stripGap: CGFloat = 12
 
     @ViewBuilder
     private func tab(_ item: StageHeaderItem, size: CGFloat, focused: Bool) -> some View {

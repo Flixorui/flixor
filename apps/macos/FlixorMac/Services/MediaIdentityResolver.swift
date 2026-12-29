@@ -75,26 +75,28 @@ actor MediaIdentityResolver {
 
     // MARK: - Plex
 
-    /// Metadata context for a Plex ratingKey on the currently connected server, or
-    /// nil when no server is connected (or in Stremio-only mode) or the lookup fails.
+    /// Metadata context for a Plex ratingKey, or nil when its server is not connected
+    /// (or in Stremio-only mode) or the lookup fails. `ratingKey` may be a scoped key
+    /// (`<server>:<key>`, see PlexRef): the lookup goes to the server it names, and the
+    /// context's parent keys name that server too. A plain key is the home server's.
     func plexContext(ratingKey: String) async -> PlexItemContext? {
         guard !isStremioOnlyMode,
-              let serverId = await FlixorCore.shared.currentServer?.id,
-              let plex = await FlixorCore.shared.plexServer else { return nil }
-        let cacheKey = "\(serverId):\(ratingKey)"
+              let homeId = await FlixorCore.shared.currentServer?.id,
+              let target = await FlixorCore.shared.plexPool.resolve(ratingKey) else { return nil }
+        let cacheKey = "\(target.serverId ?? homeId):\(target.ratingKey)"
         if let cached = plexContexts[cacheKey] { return cached }
         do {
-            let meta = try await plex.getMetadata(ratingKey: ratingKey)
+            let meta = try await target.service.getMetadata(ratingKey: target.ratingKey)
             // The server may have changed while the request was in flight.
-            guard await FlixorCore.shared.currentServer?.id == serverId else { return nil }
+            guard await FlixorCore.shared.currentServer?.id == homeId else { return nil }
             let context = PlexItemContext(
                 ratingKey: ratingKey,
                 type: meta.type ?? "",
                 title: meta.title,
                 parentIndex: meta.parentIndex,
                 index: meta.index,
-                parentRatingKey: meta.parentRatingKey,
-                grandparentRatingKey: meta.grandparentRatingKey,
+                parentRatingKey: meta.parentRatingKey.map { PlexRef.scopedKey($0, serverId: target.serverId) },
+                grandparentRatingKey: meta.grandparentRatingKey.map { PlexRef.scopedKey($0, serverId: target.serverId) },
                 ids: ExternalMediaIds(plexGuids: meta.externalGuids)
             )
             plexContexts[cacheKey] = context
@@ -108,15 +110,16 @@ actor MediaIdentityResolver {
     }
 
     /// RatingKey of the child of `parentRatingKey` whose Plex `index` is `index`
-    /// (a season of a show, or an episode of a season) on the connected server.
+    /// (a season of a show, or an episode of a season) on the parent's server.
     /// Not cached: children change as episodes are added.
     func plexChildRatingKey(parentRatingKey: String, index: Int) async -> String? {
         guard !isStremioOnlyMode,
-              let serverId = await FlixorCore.shared.currentServer?.id,
-              let plex = await FlixorCore.shared.plexServer,
-              let children = try? await plex.getChildren(ratingKey: parentRatingKey),
-              await FlixorCore.shared.currentServer?.id == serverId else { return nil }
+              let homeId = await FlixorCore.shared.currentServer?.id,
+              let target = await FlixorCore.shared.plexPool.resolve(parentRatingKey),
+              let children = try? await target.service.getChildren(ratingKey: target.ratingKey),
+              await FlixorCore.shared.currentServer?.id == homeId else { return nil }
         return children.first { $0.index == index && $0.ratingKey != nil }?.ratingKey
+            .map { PlexRef.scopedKey($0, serverId: target.serverId) }
     }
 
     /// Drops cached Plex contexts (e.g. after a profile switch). Server switches

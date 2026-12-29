@@ -133,6 +133,14 @@ final class StagePlayerSession: ObservableObject {
     var plexSeasonKeys: [Int: String] = [:]
     // Dead-link recovery (StagePlayerSession+Recovery.swift).
     var recovery = StageStreamRecovery()
+
+    // Another server's copy when this one fails (StagePlayerSession+Copies.swift).
+    var knownCopies: [PlexCopy] = []
+    var triedCopyKeys: Set<String> = []
+    var isFindingCopy = false
+    var copiesTask: Task<Void, Never>?
+    /// The server a Plex title plays from, when the account shows several (Player Info).
+    @Published var plexServerName: String?
     // X-Ray (StageXRay.swift).
     @Published var xray: XRayController?
     var xrayTask: Task<Void, Never>?
@@ -164,8 +172,8 @@ final class StagePlayerSession: ObservableObject {
     /// Plex rating key of the item, nil for addon sources.
     var ratingKey: String? {
         guard stream == nil else { return nil }
-        if item.id.hasPrefix("plex:") { let key = String(item.id.dropFirst(5)); return key.isEmpty ? nil : key }
-        return item.id.allSatisfy(\.isNumber) ? item.id : nil
+        if PlexRef.isPlex(item.id) { return PlexRef.scopedKey(of: item.id) }
+        return PlexRef.isKey(item.id) ? item.id : nil
     }
 
     /// The id remembered track choices are stored under (the Mac's item.id).
@@ -213,7 +221,7 @@ final class StagePlayerSession: ObservableObject {
         let headers = Dictionary((stream?.headers ?? []).map { ($0.name, $0.value) }, uniquingKeysWith: { _, b in b })
         // Plex items come as "plex:<key>" (Details) or a bare rating key (Home's
         // Continue Watching); both engines resolve Plex only from "plex:<key>".
-        let url = stream?.uri ?? ratingKey.map { "plex:\($0)" } ?? item.id
+        let url = stream?.uri ?? ratingKey.map { PlexRef.id(ratingKey: $0) } ?? item.id
         let quality = PlaybackQuality.allCases.indices.contains(profile.defaultQuality) ? PlaybackQuality.allCases[profile.defaultQuality] : .original
         if let mpv = engine as? StageMPVEngine, stream == nil, quality != .original {
             Task {
@@ -277,6 +285,7 @@ final class StagePlayerSession: ObservableObject {
         guard !isClosed else { return }
         isClosed = true
         cancelTimers()
+        copiesTask?.cancel()
         stopXRay()
         statsTimer?.invalidate()
         statsTimer = nil
@@ -343,7 +352,8 @@ final class StagePlayerSession: ObservableObject {
             if isStream {
                 lastFailureMessage = message
                 handleStreamFailure(early: !hasStartedPlaying)
-            } else if !fallBackToMPV(reason: StageSourcesController.withoutAddresses(message)) {
+            } else if !fallBackToMPV(reason: StageSourcesController.withoutAddresses(message)),
+                      !fallBackToAnotherCopy(reason: StageSourcesController.withoutAddresses(message)) {
                 phase = .failed("Playback failed (\(StageSourcesController.withoutAddresses(message))).")
             }
         case .time(let time):

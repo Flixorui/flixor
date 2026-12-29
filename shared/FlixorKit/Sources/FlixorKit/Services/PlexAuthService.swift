@@ -521,7 +521,7 @@ public struct PlexResourceConnection: Codable {
     public let IPv6: Bool
 }
 
-public struct PlexServerResource: Codable, Identifiable {
+public struct PlexServerResource: Codable, Identifiable, Sendable {
     public let id: String
     public let name: String
     public let owned: Bool
@@ -541,7 +541,7 @@ public struct PlexServerResource: Codable, Identifiable {
     }
 }
 
-public struct PlexConnectionResource: Codable, Identifiable {
+public struct PlexConnectionResource: Codable, Identifiable, Sendable {
     public let uri: String
     public let `protocol`: String
     public let local: Bool

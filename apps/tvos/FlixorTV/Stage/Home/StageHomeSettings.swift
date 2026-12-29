@@ -262,13 +262,16 @@ extension StageSettingsController {
         ) {
             let hidden = Set(settings.hiddenCollectionKeys)
             return model.collections.map {
-                StageListEntry(id: $0.ratingKey, title: $0.title ?? "Untitled Collection", subtitle: $0.childCount.map { "\($0) items" } ?? "Collection",
-                               icon: "sparkles", isOn: !hidden.contains($0.ratingKey))
+                StageListEntry(id: $0.id, title: $0.title, subtitle: "\($0.childCount) items",
+                               icon: "sparkles", isOn: hidden.isDisjoint(with: $0.keys))
             }
         }
         editor.toggle = { key, on in
+            // A collection of the same name on several servers is one entry: all its keys go together.
+            let keys = model.collections.first { $0.id == key }?.keys ?? [key]
             var hidden = settings.hiddenCollectionKeys
-            if on { hidden.removeAll { $0 == key } } else if !hidden.contains(key) { hidden.append(key) }
+            hidden.removeAll { keys.contains($0) }
+            if !on { hidden += keys }
             settings.hiddenCollectionKeys = hidden
         }
         model.onMessage = { [weak editor] message in editor?.emptyText = message }
@@ -282,18 +285,17 @@ extension StageSettingsController {
 /// Plex collections for "Choose Collections…", largest first.
 @MainActor
 final class StageCollectionChoices: ObservableObject {
-    @Published private(set) var collections: [PlexCollection] = []
+    @Published private(set) var collections: [PlexMergedCollection] = []
     var onMessage: ((String) -> Void)?
 
     func load() async {
-        guard let server = FlixorCore.shared.plexServer else {
+        guard FlixorCore.shared.plexServer != nil else {
             onMessage?("Plex server not connected")
             objectWillChange.send()
             return
         }
         do {
-            let all = try await server.getAllCollections()
-            collections = all.filter { ($0.childCount ?? 0) > 0 }.sorted { ($0.childCount ?? 0) > ($1.childCount ?? 0) }
+            collections = try await APIClient.shared.plexCollections()
             if collections.isEmpty { onMessage?("No Plex collections found") }
         } catch {
             onMessage?("Failed to load collections: \(error.localizedDescription)")

@@ -55,6 +55,11 @@ struct FlixorTVApp: App {
                     // Initialize FlixorCore first (restore tokens/services)
                     // DEBUG `-stageNoPlex`: start as a fresh install would (StageStremioMode.swift).
                     if !StageAppMode.skipsStoredPlexSession { _ = await FlixorCore.shared.initialize() }
+                    #if DEBUG
+                    // `-stagePlexStandins <ports>`: the stand-in Plex servers of plex-standin.py (tests).
+                    StagePlexStandIns.applyIfAsked()
+                    StagePlexNotes.startIfAsked()
+                    #endif
                     // Restore session on app launch
                     await session.restoreSession()
                     StageTopShelf.shared.start()

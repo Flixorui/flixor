@@ -365,7 +365,7 @@ final class StageAskController: ObservableObject, StageScreen, StageDescribing {
         switch target {
         case .card(let id, let index):
             guard let card = message(id)?.cards.askElement(index) else { return }
-            if card.item.id.hasPrefix("plex:"), card.item.type == "movie" {
+            if PlexRef.isPlex(card.item.id), card.item.type == "movie" {
                 navigator?.play(card.item)
             } else {
                 navigator?.openDetails(card.item)

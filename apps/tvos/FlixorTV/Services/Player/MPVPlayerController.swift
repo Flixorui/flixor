@@ -37,6 +37,7 @@ final class MPVPlayerController: ObservableObject, PlayerController {
     private var sessionId: String?
     private var plexBaseUrl: String?
     private var plexToken: String?
+    private var plexMediaIndex = 0
     private var currentRatingKey: String?
 
     private var activeOverride = PlaybackOverride()
@@ -180,7 +181,7 @@ final class MPVPlayerController: ObservableObject, PlayerController {
         cachedLoadGuardTask?.cancel()
         cachedLoadGuardTask = nil
 
-        if url.hasPrefix("plex:") || url.contains("/library/metadata/") {
+        if PlexRef.isPlex(url) || url.contains("/library/metadata/") {
             guard let ratingKey = parsePlexRatingKey(url) else {
                 state = .error(NSError(domain: "MPV", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid Plex metadata URL"]))
                 return
@@ -316,7 +317,7 @@ final class MPVPlayerController: ObservableObject, PlayerController {
             guard isLoadTokenCurrent(loadToken) else { return }
 
             currentMetadata = metadata
-            sourceWidth = metadata.Media?.first?.width
+            sourceWidth = playingMedia(of: metadata)?.width
             currentRatingKey = ratingKey
             hasAppliedTrackPreferencesForCurrentLoad = false
             markerCoordinator.setRatingKey(ratingKey)
@@ -383,6 +384,8 @@ final class MPVPlayerController: ObservableObject, PlayerController {
         } catch {
             guard isLoadTokenCurrent(loadToken) else { return }
             state = .error(error)
+            // The session is told, so it can try another way (it would otherwise wait on "loading" for good).
+            onPlaybackFailed?(error.localizedDescription)
         }
     }
 
@@ -413,10 +416,11 @@ final class MPVPlayerController: ObservableObject, PlayerController {
     }
 
     private func resolvePlexConnectionContext() async throws {
-        let connection = try await StagePlexPlayback.resolveConnection(errorDomain: "MPV")
+        let connection = try await StagePlexPlayback.resolveConnection(for: currentRatingKey, errorDomain: "MPV")
         plexBaseUrl = connection.baseUrl
         plexToken = connection.token
-        streamingManager = PlexStreamingManager(baseUrl: connection.baseUrl, token: connection.token)
+        plexMediaIndex = connection.mediaIndex
+        streamingManager = PlexStreamingManager(baseUrl: connection.baseUrl, token: connection.token, mediaIndex: connection.mediaIndex)
     }
 
     private func fetchMetadata(ratingKey: String) async throws -> FlixorKit.PlexMediaItem {
@@ -598,7 +602,13 @@ final class MPVPlayerController: ObservableObject, PlayerController {
     }
 
     private func activePlexStreams() -> [PlexStream] {
-        currentMetadata?.Media?.first?.Part?.first?.Stream ?? []
+        currentMetadata.flatMap(playingMedia)?.Part?.first?.Stream ?? []
+    }
+
+    /// The file that plays: an entry can hold several (PlexVersions).
+    private func playingMedia(of metadata: FlixorKit.PlexMediaItem) -> FlixorKit.PlexMedia? {
+        let files = metadata.Media ?? []
+        return files.indices.contains(plexMediaIndex) ? files[plexMediaIndex] : files.first
     }
 
     private func matchPlexStream(for track: PlayerTrack, in streams: [PlexStream]) -> PlexStream? {
@@ -748,8 +758,8 @@ final class MPVPlayerController: ObservableObject, PlayerController {
     }
 
     private func parsePlexRatingKey(_ url: String) -> String? {
-        if url.hasPrefix("plex:") {
-            let key = String(url.dropFirst("plex:".count))
+        if PlexRef.isPlex(url) {
+            let key = PlexRef.scopedKey(of: url) ?? ""
             return key.isEmpty ? nil : key
         }
 
@@ -778,6 +788,8 @@ final class MPVPlayerController: ObservableObject, PlayerController {
     private func streamCacheKey(ratingKey: String, override: PlaybackOverride) -> String {
         [
             ratingKey,
+            // An entry can hold several files: each has its own address.
+            "file:\(plexMediaIndex)",
             override.quality.rawValue,
             override.audioStreamID ?? "audio:none",
             override.subtitleStreamID ?? "sub:none"

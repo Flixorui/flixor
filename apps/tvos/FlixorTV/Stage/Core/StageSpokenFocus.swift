@@ -34,6 +34,8 @@ extension StageSettingsController: StageSpeaking {
                     isFirstInSection = !previousWasItem
                     return StageSpoken.join([
                         item.title.replacingOccurrences(of: "…", with: ""),
+                        // A server's line under its name is its state (reachable, slow, offline): read it.
+                        item.id.hasPrefix("plex.server.") ? item.subtitle?.replacingOccurrences(of: " · ", with: ", ") : nil,
                         Self.spokenValue(item),
                         item.enabled ? nil : "dimmed",
                         isFirstInSection && section != item.title ? section : nil,
@@ -64,7 +66,8 @@ extension StageSettingsController: StageSpeaking {
 extension StageOptionSheetController: StageSpeaking {
     var spokenFocus: String? {
         guard options.indices.contains(index) else { return nil }
-        return StageSpoken.join([options[index], index == selected ? "selected" : nil, StageSpoken.position(index, of: options.count)])
+        let detail = details.indices.contains(index) ? details[index].replacingOccurrences(of: " · ", with: ", ") : nil
+        return StageSpoken.join([options[index], detail, index == selected ? "selected" : nil, StageSpoken.position(index, of: options.count)])
     }
 }
 

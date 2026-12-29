@@ -21,6 +21,7 @@ extension StagePlayerSession {
     /// Markers, skip data and episodes for the title (once per title).
     func loadTitleData() {
         if let key = ratingKey {
+            noteCopies(of: key)
             episodeTasks.append(Task { [weak self] in await self?.loadPlexTitleData(ratingKey: key) })
         } else if let stream {
             #if DEBUG
@@ -81,6 +82,8 @@ extension StagePlayerSession {
         guard isEpisode, let meta: PlexMeta = try? await api.get("/api/plex/metadata/\(ratingKey)"),
               meta.type == "episode", let seasonKey = meta.parentRatingKey else { return }
         showRatingKey = meta.grandparentRatingKey
+        // A show kept on several servers: next and previous run over every server's episodes (PlexSiblings).
+        if let showKey = meta.grandparentRatingKey { await FlixorCore.shared.plexPool.linkCopies(of: showKey) }
         if let showKey = meta.grandparentRatingKey,
            let show: PlexChildren = try? await api.get("/api/plex/dir/library/metadata/\(showKey)/children") {
             let seasons = show.items.filter { ($0.type ?? "").lowercased() == "season" }.sorted { ($0.index ?? 0) < ($1.index ?? 0) }
@@ -119,7 +122,7 @@ extension StagePlayerSession {
 
     private func plexItem(for episode: EpisodeMetadata) -> MediaItem {
         MediaItem(
-            id: "plex:\(episode.ratingKey)", title: episode.title, type: "episode", thumb: episode.thumb, art: item.art,
+            id: PlexRef.id(ratingKey: episode.ratingKey), title: episode.title, type: "episode", thumb: episode.thumb, art: item.art,
             year: nil, rating: nil, duration: episode.duration, viewOffset: nil, summary: episode.summary,
             grandparentTitle: item.grandparentTitle, grandparentThumb: item.grandparentThumb, grandparentArt: item.grandparentArt,
             parentIndex: episode.parentIndex, index: episode.index

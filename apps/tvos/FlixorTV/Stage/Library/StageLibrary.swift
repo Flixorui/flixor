@@ -106,8 +106,8 @@ final class StageLibraryController: ObservableObject, StageTab {
     /// The libraries shown as options: those turned on in Settings > Content,
     /// in the order set in Settings > Library.
     var sections: [TVLibraryViewModel.LibrarySectionSummary] {
-        let enabled = Set(TVProfileSettings.shared.enabledLibraryKeys)
-        let visible = viewModel.sections.filter { enabled.isEmpty || enabled.contains($0.id) }
+        let filter = PlexLibraryFilter(enabledKeys: TVProfileSettings.shared.enabledLibraryKeys)
+        let visible = viewModel.sections.filter { filter.shows($0.id) }
         return settings.ordered(visible) { $0.id }
     }
 

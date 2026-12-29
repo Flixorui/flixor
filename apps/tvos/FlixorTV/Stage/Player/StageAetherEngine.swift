@@ -19,6 +19,7 @@
 //
 
 import AVFoundation
+import FlixorKit
 import AVKit
 import Combine
 import FlixorAether
@@ -396,8 +397,8 @@ final class StageAetherEngine: StagePlaybackEngine {
     /// a file that then fails to open falls back to Plex's stream. Any other quality
     /// is a Plex transcode at that resolution and bitrate.
     private func loadPlex(_ ratingKey: String, start: Double?, generation: Int) async throws {
-        let connection = try await StagePlexPlayback.resolveConnection(errorDomain: "AetherEngine")
-        let manager = PlexStreamingManager(baseUrl: connection.baseUrl, token: connection.token)
+        let connection = try await StagePlexPlayback.resolveConnection(for: ratingKey, errorDomain: "AetherEngine")
+        let manager = PlexStreamingManager(baseUrl: connection.baseUrl, token: connection.token, mediaIndex: connection.mediaIndex)
         let part = try? await manager.directPlayPart(ratingKey: ratingKey)
         if let width = part?.width { plexWidth = width }
         guard generation == self.generation else { return }
@@ -501,7 +502,7 @@ final class StageAetherEngine: StagePlaybackEngine {
         if let restore = pendingRestore, restore.sameSource, let index = restore.subtitleIndex { options.initialSubtitleTrackID = index }
         let audioIndex = (pendingRestore?.sameSource ?? false) ? pendingRestore?.audioIndex.map(Int32.init) : nil
         StageAudioSession.prepareForSystemAudio()
-        AppLogger.shared.info("[Player] AetherEngine loading \(source.plexKey.map { "plex:\($0) \(plexMode?.rawValue ?? "-") quality=\(quality.shortName)" } ?? (source.url.host ?? "file"))")
+        AppLogger.shared.info("[Player] AetherEngine loading \(source.plexKey.map { "\(PlexRef.scheme)\($0) \(plexMode?.rawValue ?? "-") quality=\(quality.shortName)" } ?? (source.url.host ?? "file"))")
         _ = try await engine.load(url: source.url, startPosition: position.flatMap { $0 > 1 ? $0 : nil }, options: options, audioSourceStreamIndex: audioIndex)
         guard generation == self.generation else {
             // The player closed (or fell back to MPV) while this load ran: nothing may keep playing.
@@ -623,10 +624,7 @@ final class StageAetherEngine: StagePlaybackEngine {
     }
 
     private static func plexRatingKey(_ address: String) -> String? {
-        if address.hasPrefix("plex:") {
-            let key = String(address.dropFirst(5))
-            return key.isEmpty ? nil : key
-        }
+        if PlexRef.isPlex(address) { return PlexRef.scopedKey(of: address) }
         if let range = address.range(of: "/library/metadata/") {
             let key = address[range.upperBound...].prefix { $0.isNumber }
             return key.isEmpty ? nil : String(key)
@@ -1143,7 +1141,7 @@ final class StageAetherEngine: StagePlaybackEngine {
     /// What the choice is remembered under: the Plex item, or the file's name (an addon link's
     /// address changes from one visit to the next, its file name does not).
     private static func dolbyVisionFileKey(_ address: String) -> String {
-        if let key = plexRatingKey(address) { return "plex:\(key)" }
+        if let key = plexRatingKey(address) { return PlexRef.id(ratingKey: key) }
         guard let url = URL(string: address) else { return address }
         let name = url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent
         if !url.pathExtension.isEmpty, name.count > 4 { return "file:\(name)" }

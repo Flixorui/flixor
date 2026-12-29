@@ -30,6 +30,11 @@ public class PlexServerService {
         self.cache = cache
     }
 
+    /// The address this service talks to, without a trailing slash.
+    public var address: String { baseUrl }
+    /// The server's access token, for playback and image requests made outside this service.
+    public var accessToken: String { token }
+
     // MARK: - Headers
 
     private func getHeaders() -> [String: String] {
@@ -750,6 +755,16 @@ public class PlexServerService {
         )
     }
 
+    /// Sets where an item was left, without a playback session (for a position that was reached on
+    /// another server). The server marks the item watched by itself near the end.
+    public func setResumePoint(ratingKey: String, timeMs: Int) async throws {
+        try await performAction(
+            method: "GET",
+            path: "/:/progress",
+            query: ["identifier": "com.plexapp.plugins.library", "key": ratingKey, "time": String(max(0, timeMs)), "state": "stopped"]
+        )
+    }
+
     /// Hide an item from the server's Continue Watching hub without changing its
     /// watched state (Plex Web's "Remove from Continue Watching").
     public func removeFromContinueWatching(ratingKey: String) async throws {
@@ -887,8 +902,8 @@ public struct PlexMediaContainer<T: Codable>: Codable {
 }
 
 public struct PlexLibrary: Codable, Identifiable {
-    public let key: String
-    public let title: String
+    public var key: String
+    public var title: String
     public let type: String
     public let uuid: String?
     public let agent: String?
@@ -912,10 +927,10 @@ public struct PlexCollectionContainer: Codable {
 }
 
 public struct PlexCollection: Codable, Identifiable {
-    public let ratingKey: String
+    public var ratingKey: String
     public let key: String?
     public let title: String?
-    public let thumb: String?
+    public var thumb: String?
     public let childCount: Int?
     public let minYear: Int?
     public let maxYear: Int?
@@ -984,20 +999,20 @@ public struct PlexLibraryItemsResult {
 }
 
 public struct PlexMediaItem: Codable, Identifiable {
-    public let ratingKey: String?
+    public var ratingKey: String?
     public let key: String?
     public let type: String?
     public let title: String?
     public let summary: String?
     public let year: Int?
-    public let thumb: String?
-    public let art: String?
+    public var thumb: String?
+    public var art: String?
     public let duration: Int?
-    public let viewOffset: Int?
-    public let viewCount: Int?
+    public var viewOffset: Int?
+    public var viewCount: Int?
     public let contentRating: String?
     public let originallyAvailableAt: String?
-    public let lastViewedAt: Int?  // Unix timestamp of when item was last watched
+    public var lastViewedAt: Int?  // Unix timestamp of when item was last watched
 
     // Ratings from Plex (IMDb, Rotten Tomatoes)
     public let Rating: [PlexRatingEntry]?
@@ -1006,11 +1021,11 @@ public struct PlexMediaItem: Codable, Identifiable {
 
     // TV specific
     public let grandparentTitle: String?
-    public let grandparentThumb: String?
-    public let grandparentArt: String?
-    public let grandparentRatingKey: String?
+    public var grandparentThumb: String?
+    public var grandparentArt: String?
+    public var grandparentRatingKey: String?
     public let parentTitle: String?
-    public let parentRatingKey: String?
+    public var parentRatingKey: String?
     public let parentIndex: Int?
     public let index: Int?
     public let leafCount: Int?
@@ -1028,6 +1043,13 @@ public struct PlexMediaItem: Codable, Identifiable {
     /// (`com.plexapp.agents.imdb://tt…`, `com.plexapp.agents.themoviedb://…`,
     /// `com.plexapp.agents.thetvdb://…`); for the new agents it is `plex://…`.
     public let guid: String?
+    /// An episode's show and season guids (`plex://show/…`), for matching the same episode on another server.
+    public let grandparentGuid: String?
+    public let parentGuid: String?
+    /// A film's edition ("Extended", "Director's Cut"), when the library names one.
+    public let editionTitle: String?
+    /// Unix time the item was added to its library.
+    public let addedAt: Int?
 
     public var id: String { ratingKey ?? key ?? UUID().uuidString }
 

@@ -49,6 +49,11 @@ final class TVHomeViewModel: ObservableObject {
     private var attemptedPreviewTrailerKeys: Set<String> = []
     private var hasLoadedOnce = false
     private var isRefreshingDynamicSections = false
+    /// Requests still waiting for a slower Plex server, by row (see `follow`).
+    private var fillInTasks: [String: Task<Void, Never>] = [:]
+    /// Every copy of a merged card, by any copy's id: when a late server brings a better copy, the
+    /// card's id changes and Home finds the focused card again through this (`sameTitle`).
+    private var copyGroups: [String: Set<String>] = [:]
     private let profileSettings = TVProfileSettings.shared
     private let dynamicPollingIntervalSeconds: TimeInterval = 45
 
@@ -217,21 +222,22 @@ final class TVHomeViewModel: ObservableObject {
         continueWatching.removeAll { $0.id == item.id }
         continueWatchingState = continueWatching.isEmpty ? .empty : .loaded
 
-        guard let plexServer = FlixorCore.shared.plexServer else { return }
-        let ratingKey = item.id.replacingOccurrences(of: "plex:", with: "")
-        guard !ratingKey.isEmpty else { return }
-
-        do {
-            try await plexServer.updateTimeline(
-                ratingKey: ratingKey,
-                state: "stopped",
-                timeMs: 0,
-                durationMs: max(item.duration ?? 1, 1)
-            )
-        } catch {
-            #if DEBUG
-            print("⚠️ [Home] Failed to clear continue watching state for \(item.id): \(error)")
-            #endif
+        // On every server that holds a copy of the card (each id says which server), or the title
+        // comes back from the other one at the next refresh.
+        for id in (copyGroups[PlexRef.prefixed(item.id)] ?? copyGroups[item.id] ?? [item.id]).sorted() {
+            guard let target = try? APIClient.shared.plexTarget(id), !target.key.isEmpty else { continue }
+            do {
+                try await target.service.updateTimeline(
+                    ratingKey: target.key,
+                    state: "stopped",
+                    timeMs: 0,
+                    durationMs: max(item.duration ?? 1, 1)
+                )
+            } catch {
+                #if DEBUG
+                print("⚠️ [Home] Failed to clear continue watching state for \(id): \(error)")
+                #endif
+            }
         }
     }
 
@@ -319,14 +325,11 @@ final class TVHomeViewModel: ObservableObject {
         isRefreshingDynamicSections = true
         defer { isRefreshingDynamicSections = false }
 
-        async let continueWatchingResult = fetchContinueWatchingSafe()
-        async let recentlyAddedResult = fetchRecentlyAddedSectionsSafe()
-        let (continueItems, recentlyAddedRows) = await (continueWatchingResult, recentlyAddedResult)
-
-        continueWatching = Array(continueItems.prefix(12))
-        recentlyAddedSections = recentlyAddedRows
-        continueWatchingState = continueItems.isEmpty ? .empty : .loaded
-        recentlyAddedState = recentlyAddedRows.isEmpty ? .empty : .loaded
+        async let continueWatchingDone: Void = loadContinueWatching()
+        async let recentlyAddedDone: Void = loadRecentlyAdded()
+        _ = await (continueWatchingDone, recentlyAddedDone)
+        let continueItems = continueWatching
+        let recentlyAddedRows = recentlyAddedSections
 
         if billboardItems.isEmpty {
             if !continueItems.isEmpty {
@@ -345,26 +348,18 @@ final class TVHomeViewModel: ObservableObject {
             loadTask = nil
         }
 
-        async let continueWatchingResult = fetchContinueWatchingSafe()
-        async let onDeckResult = fetchOnDeckSafe()
-        async let recentlyAddedResult = fetchRecentlyAddedSectionsSafe()
-        async let collectionRowsResult = fetchCollectionRowsSafe()
+        // Servers that connect while this load waits (the others, a moment after launch) start a new one.
+        watchServers()
+        // Each row shows what the quick servers hold and is filled in when a slower one answers.
+        async let continueWatchingDone: Void = loadContinueWatching()
+        async let onDeckDone: Void = loadOnDeck()
+        async let recentlyAddedDone: Void = loadRecentlyAdded()
+        async let collectionRowsDone: Void = loadCollectionRows()
+        _ = await (continueWatchingDone, onDeckDone, recentlyAddedDone, collectionRowsDone)
 
-        let (continueItems, onDeckItems, recentlyAddedRows, collectionRows) = await (
-            continueWatchingResult,
-            onDeckResult,
-            recentlyAddedResult,
-            collectionRowsResult
-        )
-
-        continueWatching = Array(continueItems.prefix(12))
-        onDeck = Array(onDeckItems.prefix(12))
-        recentlyAddedSections = recentlyAddedRows
-        collectionSections = collectionRows
-        continueWatchingState = continueItems.isEmpty ? .empty : .loaded
-        onDeckState = onDeckItems.isEmpty ? .empty : .loaded
-        recentlyAddedState = recentlyAddedRows.isEmpty ? .empty : .loaded
-        collectionRowsState = collectionRows.isEmpty ? .empty : .loaded
+        let continueItems = continueWatching
+        let onDeckItems = onDeck
+        let recentlyAddedRows = recentlyAddedSections
 
         if billboardItems.isEmpty {
             if !continueItems.isEmpty {
@@ -393,38 +388,206 @@ final class TVHomeViewModel: ObservableObject {
         }
     }
 
-    private func fetchContinueWatchingSafe() async -> [MediaItem] {
-        do {
-            return try await fetchContinueWatching()
-        } catch {
-            return []
+    // MARK: - Plex rows from every server
+
+    private var poolWatch: Task<Void, Never>?
+
+    /// Plex rows are loaded again when a server joins or leaves (the others connect a moment after
+    /// launch; one is switched off in Settings; one comes back).
+    private func watchServers() {
+        guard poolWatch == nil else { return }
+        poolWatch = Task { @MainActor [weak self] in
+            var last = FlixorCore.shared.plexPool.generation
+            for await generation in FlixorCore.shared.plexPool.$generation.values {
+                guard generation != last else { continue }
+                last = generation
+                // Several servers connect within the same moment: one reload for all of them.
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                guard let self, !Task.isCancelled else { return }
+                guard FlixorCore.shared.plexPool.generation == generation else { continue }
+                #if DEBUG
+                print("[Home] servers changed: loading the Plex rows again")
+                #endif
+                async let continueDone: Void = self.loadContinueWatching()
+                async let onDeckDone: Void = self.loadOnDeck()
+                async let recentDone: Void = self.loadRecentlyAdded()
+                async let collectionsDone: Void = self.loadCollectionRows()
+                _ = await (continueDone, onDeckDone, recentDone, collectionsDone)
+                self.scheduleDeferredLogoEnrichment()
+            }
         }
     }
 
-    private func fetchOnDeckSafe() async -> [MediaItem] {
-        do {
-            return try await fetchOnDeck()
-        } catch {
-            onDeckState = .error(error.localizedDescription)
-            return []
+    /// Sends one request to every connected Plex server and hands `apply` what has arrived: first what
+    /// the quick servers hold (this returns then), and again each time a slower server answers.
+    /// Asking again for the same `row` drops what the earlier request was still waiting for.
+    private func follow<Item: Sendable>(
+        _ row: String,
+        fetch: @escaping @Sendable (PlexServerHandle) async throws -> [Item],
+        apply: @escaping @MainActor (PlexPartial<Item>, _ isFillIn: Bool) async -> Void
+    ) async {
+        fillInTasks[row]?.cancel()
+        let stream = FlixorCore.shared.plexPool.stream(fetch)
+        await withCheckedContinuation { (first: CheckedContinuation<Void, Never>) in
+            fillInTasks[row] = Task { @MainActor in
+                var shown = false
+                for await partial in stream {
+                    guard !Task.isCancelled else { break }
+                    // Nothing yet from anyone (all servers past the soft deadline): keep waiting.
+                    guard partial.isComplete || !partial.succeeded.isEmpty else { continue }
+                    await apply(partial, shown)
+                    if !shown {
+                        shown = true
+                        first.resume()
+                    } else {
+                        #if DEBUG
+                        print("[Home] \(row): filled in, \(partial.succeeded.count) of \(partial.order.count) servers answered")
+                        #endif
+                    }
+                }
+                if !shown { first.resume() }
+            }
         }
     }
 
-    private func fetchRecentlyAddedSectionsSafe() async -> [HomeSection] {
-        do {
-            return try await fetchRecentlyAddedPerLibrarySections()
-        } catch {
-            recentlyAddedState = .error(error.localizedDescription)
-            return []
+    /// The same title on several servers as one card (its best copy), remembering the copies.
+    private func merged(_ items: [FlixorKit.PlexMediaItem], order: PlexMerge.Order) -> [FlixorKit.PlexMediaItem] {
+        let titles = PlexMerge.merge(items, order: order, facts: FlixorCore.shared.plexPool.factsSnapshot)
+        for title in titles where title.copies.count > 1 {
+            let ids = Set(title.copies.compactMap(\.ratingKey).map { PlexRef.prefixed($0) })
+            for id in ids { copyGroups[id] = ids }
+            #if DEBUG
+            StagePlexNotes.noteCopies(title)
+            #endif
+        }
+        return titles.map(\.item)
+    }
+
+    /// Two card ids that are the same title: the same id, or copies of it on two servers.
+    func sameTitle(_ a: String, _ b: String) -> Bool {
+        a == b || copyGroups[a]?.contains(b) == true
+    }
+
+    private func loadContinueWatching() async {
+        guard FlixorCore.shared.plexServer != nil else {
+            continueWatching = []
+            continueWatchingState = .empty
+            return
+        }
+        await follow("continue", fetch: { server in
+            try await server.service.getContinueWatching().items.map { $0.scoped(to: server.id, service: server.service) }
+        }) { [weak self] partial, isFillIn in
+            guard let self else { return }
+            let items = self.merged(partial.items.map(\.item), order: .lastViewed)
+                .map { APIClient.shared.mediaItemFull($0).toMediaItem() }
+            self.continueWatching = Array(items.prefix(12))
+            self.continueWatchingState = items.isEmpty ? .empty : .loaded
+            if isFillIn { self.scheduleDeferredLogoEnrichment() }
         }
     }
 
-    private func fetchCollectionRowsSafe() async -> [HomeSection] {
-        do {
-            return try await fetchCollectionRows()
-        } catch {
-            collectionRowsState = .error(error.localizedDescription)
-            return []
+    private func loadOnDeck() async {
+        guard FlixorCore.shared.plexServer != nil else {
+            onDeck = []
+            onDeckState = .error("No Plex server connected")
+            return
+        }
+        await follow("ondeck", fetch: { server in
+            try await server.service.getOnDeck().map { $0.scoped(to: server.id, service: server.service) }
+        }) { [weak self] partial, isFillIn in
+            guard let self else { return }
+            let items = self.merged(partial.items.map(\.item), order: .lastViewed)
+                .map { APIClient.shared.mediaItemFull($0).toMediaItem() }
+            self.onDeck = Array(items.prefix(12))
+            self.onDeckState = items.isEmpty ? (partial.succeeded.isEmpty ? .error("No Plex server answered") : .empty) : .loaded
+            if isFillIn { self.scheduleDeferredLogoEnrichment() }
+        }
+    }
+
+    /// What one server added lately to one of its libraries.
+    private struct RecentLibrary: Sendable {
+        let key: String
+        let title: String
+        let type: String
+        let items: [FlixorKit.PlexMediaItem]
+    }
+
+    /// One "recently added" row per library. Libraries of the same name and kind on different servers
+    /// share a row, newest first, the same title once.
+    private func loadRecentlyAdded() async {
+        guard FlixorCore.shared.plexServer != nil else {
+            recentlyAddedSections = []
+            recentlyAddedState = .error("No Plex server connected")
+            return
+        }
+        let filter = PlexLibraryFilter(enabledKeys: profileSettings.enabledLibraryKeys)
+        let shouldGroupEpisodes = profileSettings.groupRecentlyAddedEpisodes
+        let limit = shouldGroupEpisodes ? 40 : 24
+        await follow("recent", fetch: { server in
+            var rows: [RecentLibrary] = []
+            for library in try await server.service.getLibraries() where library.type == "movie" || library.type == "show" {
+                let key = PlexRef.scopedKey(library.key, serverId: server.id)
+                guard filter.shows(key) else { continue }
+                guard let page = try? await server.service.getLibraryItemsWithPagination(
+                    key: library.key, type: library.type == "movie" ? 1 : 2, sort: "addedAt:desc", limit: limit, offset: 0
+                ) else { continue }
+                rows.append(RecentLibrary(key: key, title: library.title, type: library.type,
+                                          items: page.items.map { $0.scoped(to: server.id, service: server.service) }))
+            }
+            return rows
+        }) { [weak self] partial, isFillIn in
+            guard let self else { return }
+            // Libraries of one name and kind, at most one per server in a row.
+            var groups: [(name: String, servers: Set<String>, libraries: [RecentLibrary])] = []
+            for entry in partial.items {
+                let name = "\(entry.item.type):\(entry.item.title.trimmingCharacters(in: .whitespaces).lowercased())"
+                if let index = groups.firstIndex(where: { $0.name == name && !$0.servers.contains(entry.serverId) }) {
+                    groups[index].servers.insert(entry.serverId)
+                    groups[index].libraries.append(entry.item)
+                } else {
+                    groups.append((name, [entry.serverId], [entry.item]))
+                }
+            }
+            let sections = groups.compactMap { group -> HomeSection? in
+                let raw = group.libraries.count > 1
+                    ? self.merged(group.libraries.flatMap(\.items), order: .added)
+                    : group.libraries[0].items
+                let mapped = raw.map(self.mapRecentPlexMedia)
+                let items = shouldGroupEpisodes ? self.groupEpisodesBySeries(mapped) : mapped
+                guard !items.isEmpty else { return nil }
+                return HomeSection(id: "recent-\(group.libraries[0].key)", title: group.libraries[0].title, items: Array(items.prefix(12)))
+            }
+            self.recentlyAddedSections = sections
+            self.recentlyAddedState = sections.isEmpty ? (partial.succeeded.isEmpty ? .error("No Plex server answered") : .empty) : .loaded
+            if isFillIn { self.scheduleDeferredLogoEnrichment() }
+        }
+    }
+
+    /// Collection rows: every server's collections, one of the same name on two servers as one row.
+    private func loadCollectionRows() async {
+        guard profileSettings.showCollectionRows, FlixorCore.shared.plexServer != nil else {
+            collectionSections = []
+            collectionRowsState = .empty
+            return
+        }
+        await follow("collections", fetch: { server in
+            try await server.service.getAllCollections().map { $0.scoped(to: server.id, service: server.service) }
+        }) { [weak self] partial, isFillIn in
+            guard let self else { return }
+            let hidden = Set(self.profileSettings.hiddenCollectionKeys)
+            let collections = PlexMerge.collections(partial.items)
+                .filter { $0.childCount > 0 && hidden.isDisjoint(with: $0.keys) }
+                .sorted { $0.childCount > $1.childCount }
+            var sections: [HomeSection] = []
+            for collection in collections.prefix(5) {
+                guard let items = try? await APIClient.shared.plexCollectionItems(keys: collection.keys, size: 15), !items.isEmpty else { continue }
+                sections.append(HomeSection(id: "collection-\(collection.id)", title: collection.title,
+                                            items: Array(items.map(self.mapCorePlexMedia).prefix(12))))
+            }
+            guard !Task.isCancelled else { return }
+            self.collectionSections = sections
+            self.collectionRowsState = sections.isEmpty ? (partial.succeeded.isEmpty ? .error("No Plex server answered") : .empty) : .loaded
+            if isFillIn { self.scheduleDeferredLogoEnrichment() }
         }
     }
 
@@ -502,57 +665,6 @@ final class TVHomeViewModel: ObservableObject {
 
     // MARK: - Fetch Methods
 
-    private func fetchContinueWatching() async throws -> [MediaItem] {
-        let items = try await APIClient.shared.getPlexContinueList()
-        return items.map { $0.toMediaItem() }
-    }
-
-    private func fetchOnDeck() async throws -> [MediaItem] {
-        let items = try await APIClient.shared.getPlexOnDeckList()
-        return items.map { $0.toMediaItem() }
-    }
-
-    private func fetchRecentlyAddedPerLibrarySections() async throws -> [HomeSection] {
-        let libraries = try await APIClient.shared.getPlexLibraries()
-        let enabledKeys = Set(profileSettings.enabledLibraryKeys)
-        let shouldGroupEpisodes = profileSettings.groupRecentlyAddedEpisodes
-        let filteredLibraries = libraries.filter { library in
-            enabledKeys.isEmpty || enabledKeys.contains(library.key)
-        }
-
-        var sections: [HomeSection] = []
-        for library in filteredLibraries {
-            let mediaType: Int
-            switch library.type {
-            case "movie":
-                mediaType = 1
-            case "show":
-                mediaType = 2
-            default:
-                continue
-            }
-
-            let response = try await APIClient.shared.getPlexLibraryAll(
-                sectionKey: library.key,
-                type: mediaType,
-                sort: "addedAt:desc",
-                offset: 0,
-                limit: shouldGroupEpisodes ? 40 : 24
-            )
-            let rawItems = (response.Metadata ?? []).map(mapAPIPlexMedia)
-            let items = shouldGroupEpisodes ? groupEpisodesBySeries(rawItems) : rawItems
-            guard !items.isEmpty else { continue }
-            sections.append(
-                HomeSection(
-                    id: "recent-\(library.key)",
-                    title: library.title ?? "Recently Added",
-                    items: Array(items.prefix(12))
-                )
-            )
-        }
-        return sections
-    }
-
     private func groupEpisodesBySeries(_ items: [MediaItem]) -> [MediaItem] {
         var result: [MediaItem] = []
         var seenSeriesKeys = Set<String>()
@@ -588,7 +700,7 @@ final class TVHomeViewModel: ObservableObject {
             let episodeCount = seriesEpisodeCounts[key] ?? 1
             let seriesId: String
             if let parent = item.parentRatingKey, !parent.isEmpty {
-                seriesId = parent.hasPrefix("plex:") ? parent : "plex:\(parent)"
+                seriesId = PlexRef.prefixed(parent)
             } else {
                 seriesId = item.id
             }
@@ -619,35 +731,6 @@ final class TVHomeViewModel: ObservableObject {
         }
 
         return result
-    }
-
-    private func fetchCollectionRows() async throws -> [HomeSection] {
-        guard profileSettings.showCollectionRows else { return [] }
-        guard let plexServer = FlixorCore.shared.plexServer else { return [] }
-
-        let hidden = Set(profileSettings.hiddenCollectionKeys)
-        let collections = try await plexServer.getAllCollections()
-            .filter { !hidden.contains($0.ratingKey) }
-            .sorted { ($0.childCount ?? 0) > ($1.childCount ?? 0) }
-
-        var sections: [HomeSection] = []
-        for collection in collections.prefix(5) {
-            do {
-                let items = try await plexServer.getCollectionItems(ratingKey: collection.ratingKey, size: 15)
-                guard !items.isEmpty else { continue }
-                sections.append(
-                    HomeSection(
-                        id: "collection-\(collection.ratingKey)",
-                        title: collection.title ?? "Collection",
-                        items: Array(items.map(mapCorePlexMedia).prefix(12))
-                    )
-                )
-            } catch {
-                continue
-            }
-        }
-
-        return sections
     }
 
     // MARK: - Additional Sections
@@ -831,19 +914,19 @@ final class TVHomeViewModel: ObservableObject {
         }
 
         let normalizedId: String
-        if item.id.hasPrefix("plex:") {
+        if PlexRef.isPlex(item.id) {
             normalizedId = item.id
         } else {
-            normalizedId = "plex:\(item.id)"
+            normalizedId = PlexRef.id(ratingKey: item.id)
         }
         return normalizedId
     }
 
     private func normalizedPreviewTrailerCacheKey(for item: MediaItem) -> String {
-        if item.id.hasPrefix("plex:") || item.id.hasPrefix("tmdb:") || item.id.hasPrefix("trakt:") {
+        if PlexRef.isPlex(item.id) || item.id.hasPrefix("tmdb:") || item.id.hasPrefix("trakt:") {
             return item.id
         }
-        return "plex:\(item.id)"
+        return PlexRef.id(ratingKey: item.id)
     }
 
     private func copy(_ item: MediaItem, id: String? = nil, logo: String? = nil) -> MediaItem {
@@ -872,7 +955,7 @@ final class TVHomeViewModel: ObservableObject {
     }
 
     private func mapAPIPlexMedia(_ metadata: PlexMediaItem) -> MediaItem {
-        let prefixedId = metadata.ratingKey.hasPrefix("plex:") ? metadata.ratingKey : "plex:\(metadata.ratingKey)"
+        let prefixedId = PlexRef.prefixed(metadata.ratingKey)
         return MediaItem(
             id: prefixedId,
             title: metadata.title ?? "Untitled",
@@ -896,9 +979,34 @@ final class TVHomeViewModel: ObservableObject {
         )
     }
 
+    /// A recently added title (as `mapAPIPlexMedia`: no progress on the card, an episode points at its show).
+    private func mapRecentPlexMedia(_ metadata: FlixorKit.PlexMediaItem) -> MediaItem {
+        MediaItem(
+            id: PlexRef.prefixed(metadata.ratingKey ?? metadata.key ?? UUID().uuidString),
+            title: metadata.title ?? "Untitled",
+            type: metadata.type ?? "movie",
+            thumb: metadata.thumb,
+            art: metadata.art ?? metadata.grandparentArt,
+            year: metadata.year,
+            rating: nil,
+            duration: metadata.duration,
+            viewOffset: nil,
+            summary: metadata.summary,
+            grandparentTitle: metadata.grandparentTitle,
+            grandparentThumb: metadata.grandparentThumb,
+            grandparentArt: metadata.grandparentArt,
+            parentIndex: metadata.parentIndex,
+            index: metadata.index,
+            parentRatingKey: metadata.grandparentRatingKey ?? metadata.parentRatingKey,
+            parentTitle: metadata.parentTitle,
+            leafCount: metadata.leafCount,
+            viewedLeafCount: metadata.viewedLeafCount
+        )
+    }
+
     private func mapCorePlexMedia(_ metadata: FlixorKit.PlexMediaItem) -> MediaItem {
         let baseId = metadata.ratingKey ?? metadata.key ?? UUID().uuidString
-        let prefixedId = baseId.hasPrefix("plex:") ? baseId : "plex:\(baseId)"
+        let prefixedId = PlexRef.prefixed(baseId)
         return MediaItem(
             id: prefixedId,
             title: metadata.title ?? "Untitled",
@@ -1204,16 +1312,6 @@ final class TVHomeViewModel: ObservableObject {
     // MARK: - Plex Genre Sections
 
     private func fetchGenreSections() async throws -> [HomeSection] {
-        struct DirectoryEntry: Codable { let key: String?; let title: String? }
-        struct DirectoryContainer: Codable { let Directory: [DirectoryEntry]? }
-        struct DirectoryResponse: Codable {
-            let MediaContainer: DirectoryContainer?
-            let Directory: [DirectoryEntry]?
-        }
-        struct LibraryResponse: Codable {
-            let Metadata: [MediaItemFull]?
-        }
-
         let genreRows: [(label: String, type: String, genre: String)] = [
             ("TV Shows - Children", "show", "Children"),
             ("Movie - Music", "movie", "Music"),
@@ -1225,45 +1323,28 @@ final class TVHomeViewModel: ObservableObject {
             ("Movies - Animation", "movie", "Animation"),
         ]
 
-        let libraries = try await APIClient.shared.getPlexLibraries()
-        let enabledKeys = Set(profileSettings.enabledLibraryKeys)
-        let filteredLibraries = libraries.filter { enabledKeys.isEmpty || enabledKeys.contains($0.key) }
-        let movieLib = filteredLibraries.first { $0.type == "movie" }
-        let showLib = filteredLibraries.first { $0.type == "show" }
-
+        // Each genre row draws on the first movie (or show) library of every server.
+        let filter = PlexLibraryFilter(enabledKeys: profileSettings.enabledLibraryKeys)
         var out: [HomeSection] = []
         for spec in genreRows {
-            let lib = (spec.type == "movie") ? movieLib : showLib
-            guard let libKey = lib?.key else { continue }
-            do {
-                let dirs: DirectoryResponse = try await APIClient.shared.get("/api/plex/library/\(libKey)/genre")
-                let entries = dirs.MediaContainer?.Directory ?? dirs.Directory ?? []
-                guard let genreEntry = entries.first(where: {
-                    ($0.title ?? "").lowercased() == spec.genre.lowercased()
-                }), let genreKey = genreEntry.key else {
-                    continue
-                }
-
-                let type = spec.type == "movie" ? 1 : 2
-                let response: LibraryResponse = try await APIClient.shared.get(
-                    "/api/plex/library/\(libKey)/all",
-                    queryItems: [
-                        URLQueryItem(name: "type", value: String(type)),
-                        URLQueryItem(name: "sort", value: "addedAt:desc"),
-                        URLQueryItem(name: "offset", value: "0"),
-                        URLQueryItem(name: "limit", value: "24"),
-                        URLQueryItem(name: "genre", value: genreKey),
-                    ]
-                )
-                let items = (response.Metadata ?? []).map { $0.toMediaItem() }
-                if !items.isEmpty {
-                    out.append(HomeSection(
-                        id: "genre-\(spec.genre.lowercased())",
-                        title: spec.label,
-                        items: Array(items.prefix(12))
-                    ))
-                }
-            } catch {}
+            let items = await APIClient.shared.plexMergedTitles(order: .added) { (server: PlexServerHandle) in
+                let service = server.service
+                guard let library = try await service.getLibraries().first(where: {
+                    $0.type == spec.type && filter.shows(PlexRef.scopedKey($0.key, serverId: server.id))
+                }) else { return [] }
+                guard let genre = try await service.getLibraryGenres(key: library.key).first(where: {
+                    $0.title.lowercased() == spec.genre.lowercased()
+                }) else { return [] }
+                return try await service.getLibraryItems(key: library.key, type: spec.type == "movie" ? 1 : 2,
+                                                         sort: "addedAt:desc", limit: 24, genre: genre.key)
+            }
+            if !items.isEmpty {
+                out.append(HomeSection(
+                    id: "genre-\(spec.genre.lowercased())",
+                    title: spec.label,
+                    items: Array(items.map { APIClient.shared.mediaItemFull($0.item).toMediaItem() }.prefix(12))
+                ))
+            }
         }
         return out
     }
@@ -1494,18 +1575,18 @@ final class TVHomeViewModel: ObservableObject {
         }
 
         let normalizedId: String
-        if item.id.hasPrefix("plex:") {
+        if PlexRef.isPlex(item.id) {
             normalizedId = item.id
         } else {
-            normalizedId = "plex:\(item.id)"
+            normalizedId = PlexRef.id(ratingKey: item.id)
         }
 
-        guard normalizedId.hasPrefix("plex:") else {
+        guard PlexRef.isPlex(normalizedId) else {
             TrailerPreviewDiagnostics.debug("Identity failed: unsupported item id=\(item.id)")
             return nil
         }
 
-        let ratingKey = String(normalizedId.dropFirst(5))
+        let ratingKey = PlexRef.scopedKey(normalizedId)
         TrailerPreviewDiagnostics.debug("Identity fetching Plex metadata ratingKey=\(ratingKey)")
         let fullItem: MediaItemFull = try await APIClient.shared.get("/api/plex/metadata/\(ratingKey)")
 
@@ -1548,15 +1629,15 @@ final class TVHomeViewModel: ObservableObject {
 
         // Extract rating key from plex: prefix or use raw ID
         let normalizedId: String
-        if item.id.hasPrefix("plex:") {
+        if PlexRef.isPlex(item.id) {
             normalizedId = item.id
         } else {
-            normalizedId = "plex:\(item.id)"
+            normalizedId = PlexRef.id(ratingKey: item.id)
         }
 
-        guard normalizedId.hasPrefix("plex:") else { return nil }
+        guard PlexRef.isPlex(normalizedId) else { return nil }
 
-        let rk = String(normalizedId.dropFirst(5))
+        let rk = PlexRef.scopedKey(normalizedId)
 
         // Fetch full Plex metadata to get TMDB GUID
         do {

@@ -151,11 +151,11 @@ private final class TVTraktIdentityResolver {
     }
 
     private func parsePlexRatingKey(from id: String) -> String? {
-        if id.hasPrefix("plex:") {
-            let value = String(id.dropFirst("plex:".count))
+        if PlexRef.isPlex(id) {
+            let value = PlexRef.scopedKey(of: id) ?? ""
             return value.isEmpty ? nil : value
         }
-        return id.allSatisfy(\.isNumber) ? id : nil
+        return PlexRef.isKey(id) ? id : nil
     }
 
     private func parseTMDBId(from id: String) -> Int? {

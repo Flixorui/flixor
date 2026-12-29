@@ -254,9 +254,9 @@ struct TVDetailsView: View {
         }
 
         let onDeckEpisode = (!vm.isSeason && !vm.isEpisode && vm.mediaKind == "tv") ? vm.onDeck : nil
-        let ratingKey = onDeckEpisode?.id.replacingOccurrences(of: "plex:", with: "")
+        let ratingKey = onDeckEpisode.map { PlexRef.scopedKey($0.id) }
             ?? vm.plexRatingKey
-            ?? vm.playableId?.replacingOccurrences(of: "plex:", with: "")
+            ?? vm.playableId.map { PlexRef.scopedKey($0) }
 
         guard let ratingKey, !ratingKey.isEmpty else {
             print("🎬 [TVDetailsView] No ratingKey, returning")
@@ -268,10 +268,10 @@ struct TVDetailsView: View {
         let playbackId: String
         if let onDeckEpisode {
             playbackId = onDeckEpisode.id
-        } else if let playableId = vm.playableId, playableId.hasPrefix("plex:") {
+        } else if let playableId = vm.playableId, PlexRef.isPlex(playableId) {
             playbackId = playableId
         } else {
-            playbackId = "plex:\(ratingKey)"
+            playbackId = PlexRef.id(ratingKey: ratingKey)
         }
 
         let playbackType: String = {
@@ -344,7 +344,7 @@ struct TVDetailsView: View {
             let encoded = plexId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? plexId
             do {
                 let _: SimpleOkResponse = try await APIClient.shared.put("/api/plextv/watchlist/\(encoded)")
-                let canonical = vm.playableId ?? (plexId.hasPrefix("plex:") ? plexId : "plex:\(plexId)")
+                let canonical = vm.playableId ?? (PlexRef.prefixed(plexId))
                 watchlistController.registerAdd(id: canonical)
             } catch {
                 #if DEBUG

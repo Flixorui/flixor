@@ -12,7 +12,8 @@ let package = Package(
         .library(name: "FlixorKit", targets: ["FlixorKit"])    
     ],
     targets: [
-        .target(name: "FlixorKit", path: "Sources/FlixorKit")
+        .target(name: "FlixorKit", path: "Sources/FlixorKit"),
+        .testTarget(name: "FlixorKitTests", dependencies: ["FlixorKit"], path: "Tests/FlixorKitTests")
     ]
 )
 

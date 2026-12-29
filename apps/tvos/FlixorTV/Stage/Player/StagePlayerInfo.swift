@@ -119,6 +119,8 @@ extension StagePlayerSession {
 
         // Source: Plex mode and quality, or the addon source as Choose a Source shows it.
         add("Source", sourceParts(bitrate: facts.videoBitrate))
+        // Which Plex server, when the account has several.
+        if ratingKey != nil { add("Server", [plexServerName]) }
         if let release = sourceRelease { add("Release", [release]) }
         add("Engine", [engineLabel])
 

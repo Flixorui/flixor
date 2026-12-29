@@ -9,6 +9,7 @@
 //
 
 import AVFoundation
+import FlixorKit
 import Combine
 import SwiftUI
 
@@ -360,7 +361,7 @@ final class StageMPVEngine: StagePlaybackEngine {
     private(set) var isPlexLoad = false
 
     func load(_ url: String, headers: [String: String]) {
-        isPlexLoad = url.hasPrefix("plex:")
+        isPlexLoad = PlexRef.isPlex(url)
         controller.loadFile(url, headers: headers)
     }
     func play() { controller.play() }
@@ -571,7 +572,7 @@ final class StageAVKitEngine: StagePlaybackEngine {
                 self.loadGroups()
                 self.onEvent?(.loaded)
             case "file-error":
-                let message = (self.controller.player.currentItem?.error?.localizedDescription) ?? "The source could not be played."
+                let message = self.controller.lastLoadError ?? (self.controller.player.currentItem?.error?.localizedDescription) ?? "The source could not be played."
                 self.onEvent?(.failed(message))
             default: break
             }

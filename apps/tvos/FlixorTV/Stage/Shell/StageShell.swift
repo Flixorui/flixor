@@ -102,8 +102,9 @@ final class StageNavigator: ObservableObject {
     }
 
     /// Shows a list of options and reports the one chosen.
-    func pick(title: String, options: [String], selected: Int?, onPick: @escaping (Int) -> Void) {
-        let sheet = StageOptionSheetController(title: title, options: options, selected: selected) { [weak self] index in
+    /// `details`: a second, smaller line under each option (same count as `options`), when given.
+    func pick(title: String, options: [String], details: [String] = [], selected: Int?, onPick: @escaping (Int) -> Void) {
+        let sheet = StageOptionSheetController(title: title, options: options, details: details, selected: selected) { [weak self] index in
             self?.dismissOverlay()
             if let index { onPick(index) }
         }
@@ -565,15 +566,18 @@ protocol StageDescribing {
 final class StageOptionSheetController: ObservableObject, StageScreen {
     let title: String
     let options: [String]
+    /// A second line per option; empty when the options have none.
+    let details: [String]
     let selected: Int?
     @Published private(set) var index: Int
     @Published private(set) var nudge: EdgeNudge?
     private let onDone: (Int?) -> Void
     private var nudgeToken = 0
 
-    init(title: String, options: [String], selected: Int?, onDone: @escaping (Int?) -> Void) {
+    init(title: String, options: [String], details: [String] = [], selected: Int?, onDone: @escaping (Int?) -> Void) {
         self.title = title
         self.options = options
+        self.details = details.count == options.count ? details : []
         self.selected = selected
         self.index = selected ?? 0
         self.onDone = onDone
@@ -603,8 +607,8 @@ struct StageOptionSheetView: View {
     @ObservedObject var controller: StageOptionSheetController
     @Environment(\.flixorTheme) private var theme
 
-    private let rowHeight: CGFloat = 78
-    private let visibleRows = 9
+    private var rowHeight: CGFloat { controller.details.isEmpty ? 78 : 104 }
+    private var visibleRows: Int { controller.details.isEmpty ? 9 : 7 }
 
     var body: some View {
         ZStack(alignment: .trailing) {
@@ -647,7 +651,13 @@ struct StageOptionSheetView: View {
         let focused = controller.index == index
         let chosen = controller.selected == index
         return HStack {
-            Text(option).font(.stage(26, focused || chosen ? .semibold : .medium)).lineLimit(1)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(option).font(.stage(26, focused || chosen ? .semibold : .medium)).lineLimit(1)
+                if controller.details.indices.contains(index), !controller.details[index].isEmpty {
+                    Text(controller.details[index]).font(.stage(21, .medium)).lineLimit(1)
+                        .opacity(focused ? 0.62 : 0.72)
+                }
+            }
             Spacer()
             if chosen {
                 Image(systemName: "checkmark").font(.stage(24, .bold)).foregroundStyle(focused ? theme.accent : theme.accentBright)

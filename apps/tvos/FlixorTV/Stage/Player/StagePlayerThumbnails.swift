@@ -386,8 +386,8 @@ enum StageBIFStore {
 
     static func index(ratingKey: String) async -> StageBIFIndex? {
         do {
-            let connection = try await StagePlexPlayback.resolveConnection(errorDomain: "Thumbnails")
-            guard let part = try await bifPart(ratingKey: ratingKey, connection: connection) else {
+            let connection = try await StagePlexPlayback.resolveConnection(for: ratingKey, errorDomain: "Thumbnails")
+            guard let part = try await bifPart(ratingKey: connection.ratingKey ?? ratingKey, connection: connection) else {
                 AppLogger.shared.info("[Player] thumbnail: no BIF index for this Plex title")
                 return nil
             }
@@ -447,7 +447,8 @@ enum StageBIFStore {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let container = root["MediaContainer"] as? [String: Any],
               let metadata = (container["Metadata"] as? [[String: Any]])?.first,
-              let media = (metadata["Media"] as? [[String: Any]])?.first,
+              let files = metadata["Media"] as? [[String: Any]],
+              let media = files.indices.contains(connection.mediaIndex) ? files[connection.mediaIndex] : files.first,
               let part = (media["Part"] as? [[String: Any]])?.first,
               let id = (part["id"] as? Int) ?? (part["id"] as? String).flatMap(Int.init),
               let indexes = part["indexes"] as? String, !indexes.isEmpty else { return nil }

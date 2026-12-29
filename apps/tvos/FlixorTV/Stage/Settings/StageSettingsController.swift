@@ -87,9 +87,7 @@ final class StageSettingsController: ObservableObject, StageScreen, StageDescrib
     @Published private(set) var nudge: EdgeNudge?
 
     // State behind the panes that load or run something.
-    @Published var servers: [PlexServer] = []
     @Published var libraries: [PlexLibrary] = []
-    @Published var connectingServerID: String?
     @Published var plexMessage: String?
     @Published var traktCode: TraktDeviceCodeResponse?
     @Published var traktMessage: String?
@@ -116,6 +114,16 @@ final class StageSettingsController: ObservableObject, StageScreen, StageDescrib
         .receive(on: RunLoop.main)
         .sink { [weak self] in self?.refresh() }
         .store(in: &cancellables)
+        // The Plex pane follows its servers (connecting, slow, offline) and reloads the libraries with them.
+        FlixorCore.shared.plexPool.$servers
+            .dropFirst()
+            .debounce(for: .milliseconds(100), scheduler: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                if self.pane.id == "plex" { self.refresh() }
+                if self.pane.id == "libraries" { Task { await self.loadLibraries() } }
+            }
+            .store(in: &cancellables)
         // The Stremio pane follows its addon list and switches.
         Publishers.Merge(
             StageStremioSettingsModel.shared.objectWillChange.map { _ in () },
@@ -197,7 +205,6 @@ final class StageSettingsController: ObservableObject, StageScreen, StageDescrib
         guard !hasLoaded else { return }
         hasLoaded = true
         Task {
-            await refreshServers()
             await loadLibraries()
             await loadTraktUser()
         }
@@ -291,7 +298,7 @@ final class StageSettingsController: ObservableObject, StageScreen, StageDescrib
     /// A pane came into view: load what it shows.
     private func paneAppeared() {
         switch pane.id {
-        case "plex": Task { await refreshServers() }
+        case "plex": refresh()
         case "libraries": Task { await loadLibraries() }
         case "trakt": Task { await loadTraktUser() }
         case "stremio": Task { await StageStremioSettingsModel.shared.refresh() }
@@ -305,42 +312,34 @@ final class StageSettingsController: ObservableObject, StageScreen, StageDescrib
 
     // MARK: Flows
 
-    func refreshServers() async {
-        guard session.isAuthenticated else {
-            servers = []
-            refresh()
-            return
+    /// "Server Order": which server's copy wins (Preferred Copy: Server Order), or wins a tie in quality.
+    func openServerOrder() {
+        guard let navigator else { return }
+        let pool = FlixorCore.shared.plexPool
+        let editor = StageListEditorController(
+            title: "Server Order",
+            note: "Pick a server up and move it. When the same title is on several servers, the one higher in this list is preferred.",
+            placePrefix: "servers",
+            changes: pool.$servers.map { _ in () }.debounce(for: .milliseconds(30), scheduler: RunLoop.main).eraseToAnyPublisher()
+        ) {
+            pool.servers.map { StageListEntry(id: $0.id, title: $0.name, subtitle: $0.statusLine, icon: "server.rack") }
         }
-        do {
-            servers = try await api.getPlexServers()
-        } catch {
-            plexMessage = "Couldn't load your Plex servers: \(error.localizedDescription)"
+        editor.move = { id, delta in
+            var ids = pool.servers.map(\.id)
+            guard let from = ids.firstIndex(of: id), ids.indices.contains(from + delta) else { return }
+            ids.swapAt(from, from + delta)
+            pool.setOrder(ids)
         }
-        refresh()
-    }
-
-    func connect(to server: PlexServer) {
-        guard connectingServerID == nil else { return }
-        connectingServerID = server.id
-        plexMessage = "Connecting to \(server.name)…"
-        refresh()
-        Task {
-            do {
-                _ = try await api.setCurrentPlexServer(serverId: server.id)
-                plexMessage = "Connected to \(server.name)"
-            } catch {
-                plexMessage = "Couldn't connect to \(server.name): \(error.localizedDescription)"
-            }
-            connectingServerID = nil
-            await refreshServers()
-            await loadLibraries()
-        }
+        editor.resetTitle = "Reset Order"
+        editor.canReset = { pool.hasCustomOrder }
+        editor.reset = { pool.resetOrder() }
+        editor.onClose = { [weak self] in self?.refresh() }
+        navigator.push(navigator.pushed(editor, view: AnyView(StageListEditorView(controller: editor))))
     }
 
     func signOut() {
         Task {
             await session.logout()
-            servers = []
             plexMessage = "Signed out"
             refresh()
         }

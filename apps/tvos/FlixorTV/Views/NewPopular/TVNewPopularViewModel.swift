@@ -342,7 +342,7 @@ final class TVNewPopularViewModel: ObservableObject {
             let items = try await apiClient.getPlexRecentlyAdded(days: 7)
             return items.prefix(20).map { item in
                 DisplayMediaItem(
-                    id: "plex:\(item.ratingKey)",
+                    id: PlexRef.id(ratingKey: item.ratingKey),
                     title: item.title ?? item.grandparentTitle ?? "Unknown",
                     imageURL: ImageService.shared.plexImageURL(path: item.thumb, width: 342),
                     subtitle: item.year.map(String.init),
@@ -394,7 +394,7 @@ final class TVNewPopularViewModel: ObservableObject {
 
             return Array(unique.values.prefix(20)).map { item in
                 DisplayMediaItem(
-                    id: "plex:\(item.ratingKey)",
+                    id: PlexRef.id(ratingKey: item.ratingKey),
                     title: item.title ?? item.grandparentTitle ?? "Unknown",
                     imageURL: ImageService.shared.plexImageURL(path: item.thumb, width: 342),
                     subtitle: item.year.map(String.init),

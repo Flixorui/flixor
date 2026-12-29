@@ -21,6 +21,8 @@ final class StageDetailsController: ObservableObject, StageScreen, StageDescribi
         case request
         /// "Choose a Source": the list of addon sources (Stremio).
         case sources
+        /// "Play From": every file of the title on the account's Plex servers, when there is more than one.
+        case copies
         /// "Previously on" recap of a show partway watched (Stage/AI/StageAIDetails.swift).
         case catchUp
         /// Ask Flixor about this title (Stage/AI/StageAIDetails.swift).
@@ -131,6 +133,7 @@ final class StageDetailsController: ObservableObject, StageScreen, StageDescribi
         // With a library copy, Sources is the way to addons. Without one, Play
         // already is: the button is only needed when Play picks by itself.
         if canShowStremioAction, canPlay || UserDefaults.standard.stremioPlayAction.isAutomatic { list.append(.sources) }
+        if viewModel.offersCopies, canPlay { list.append(.copies) }
         list.append(.myList)
         if viewModel.plexRatingKey != nil || (StageLocalWatchState.applies && tmdbNumber != nil && !viewModel.isSeason && !viewModel.isEpisode) { list.append(.watched) }
         if !allTrailers.isEmpty, settings.showTrailerButton { list.append(.trailer) }
@@ -438,7 +441,7 @@ final class StageDetailsController: ObservableObject, StageScreen, StageDescribi
     private var watchlistIDs: [String] {
         var ids = [item.id]
         if let playable = viewModel.playableId { ids.append(playable) }
-        if let key = viewModel.plexRatingKey { ids.append("plex:\(key)") }
+        if let key = viewModel.plexRatingKey { ids.append(PlexRef.id(ratingKey: key)) }
         if let guid = viewModel.plexGuid { ids.append(guid) }
         if let tmdb = viewModel.tmdbId {
             ids.append("tmdb:\(isShow ? "tv" : "movie"):\(tmdb)")
@@ -662,6 +665,7 @@ final class StageDetailsController: ObservableObject, StageScreen, StageDescribi
         switch action {
         case .play: play()
         case .sources: openHeroSources(forcePicker: true)
+        case .copies: openCopies()
         case .catchUp: ai.openRecap(on: navigator, tmdbId: viewModel.tmdbId, title: title)
         case .ask: if let navigator { StageAskController.shared.open(on: navigator) }
         case .myList: toggleMyList()
@@ -691,12 +695,18 @@ final class StageDetailsController: ObservableObject, StageScreen, StageDescribi
         }
         let onDeck = viewModel.onDeck
         let playbackID: String
+        var copyDuration: Int?
         if let onDeck {
             playbackID = onDeck.id
-        } else if let playable = viewModel.playableId, playable.hasPrefix("plex:") {
+        } else if viewModel.offersCopies, let copy = viewModel.preferredCopy {
+            // On several servers: the viewer's pick, else the best copy.
+            playbackID = copy.playId
+            copyDuration = copy.item.duration
+            viewModel.willPlay(copy)
+        } else if let playable = viewModel.playableId, PlexRef.isPlex(playable) {
             playbackID = playable
         } else if let key = viewModel.plexRatingKey {
-            playbackID = "plex:\(key)"
+            playbackID = PlexRef.id(ratingKey: key)
         } else {
             return
         }
@@ -709,17 +719,32 @@ final class StageDetailsController: ObservableObject, StageScreen, StageDescribi
             id: playbackID,
             title: onDeck?.title ?? title,
             type: type,
-            duration: onDeck?.durationMin.map { $0 * 60_000 } ?? viewModel.runtime.map { $0 * 60_000 } ?? item.duration,
+            duration: onDeck?.durationMin.map { $0 * 60_000 } ?? copyDuration ?? viewModel.runtime.map { $0 * 60_000 } ?? item.duration,
             viewOffset: onDeck?.viewOffset ?? viewModel.resumeViewOffset ?? item.viewOffset,
             summary: onDeck?.overview ?? overview,
             index: viewModel.episodeNumber ?? item.index
         ))
     }
 
+    // MARK: Copies on several Plex servers
+
+    /// One entry per copy (server; picture, size and how it is reached under it); the one Play starts is ticked.
+    /// Picking a copy plays it, and Play keeps to it for the rest of the visit.
+    private func openCopies() {
+        let copies = viewModel.copies
+        guard copies.count > 1 else { return }
+        let preferred = viewModel.preferredCopy?.id
+        navigator?.pick(title: "Play From", options: copies.map(\.serverName), details: copies.map(\.detailLine), selected: copies.firstIndex { $0.id == preferred }) { [weak self] index in
+            guard let self, copies.indices.contains(index) else { return }
+            self.viewModel.chooseCopy(copies[index].id)
+            self.play()
+        }
+    }
+
     // MARK: Addon sources (Stremio)
 
     private func isLibraryEpisode(_ episode: TVDetailsViewModel.Episode) -> Bool {
-        episode.id.hasPrefix("plex:") || episode.id.allSatisfy(\.isNumber)
+        PlexRef.isPlex(episode.id) || PlexRef.isKey(episode.id)
     }
 
     var tmdbNumber: Int? {
@@ -798,12 +823,12 @@ final class StageDetailsController: ObservableObject, StageScreen, StageDescribi
     }
 
     private func play(episode: TVDetailsViewModel.Episode, number: Int) {
-        guard episode.id.hasPrefix("plex:") || episode.id.allSatisfy(\.isNumber) else {
+        guard PlexRef.isPlex(episode.id) || PlexRef.isKey(episode.id) else {
             navigator?.showToast("This episode isn't in your Plex library")
             return
         }
         navigator?.play(playable(
-            id: episode.id.hasPrefix("plex:") ? episode.id : "plex:\(episode.id)",
+            id: PlexRef.prefixed(episode.id),
             title: episode.title,
             type: "episode",
             duration: episode.durationMin.map { $0 * 60_000 },
@@ -892,7 +917,7 @@ final class StageDetailsController: ObservableObject, StageScreen, StageDescribi
         guard let plexID = viewModel.plexGuid ?? viewModel.plexRatingKey else { return false }
         let encoded = plexID.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? plexID
         guard let _: SimpleOkResponse = try? await APIClient.shared.put("/api/plextv/watchlist/\(encoded)") else { return false }
-        watchlist.registerAdd(id: viewModel.playableId ?? (plexID.hasPrefix("plex:") ? plexID : "plex:\(plexID)"))
+        watchlist.registerAdd(id: viewModel.playableId ?? (PlexRef.prefixed(plexID)))
         return true
     }
 

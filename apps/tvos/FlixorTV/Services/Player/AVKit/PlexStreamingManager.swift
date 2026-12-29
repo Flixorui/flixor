@@ -6,6 +6,7 @@
 //  Handles DirectPlay, DirectStream (remux), and Transcode
 //
 
+import FlixorKit
 import Foundation
 
 class PlexStreamingManager {
@@ -14,6 +15,8 @@ class PlexStreamingManager {
     private let baseUrl: String
     private let token: String
     private let clientId: String
+    /// Which of the item's files this manager plays (an entry can hold several).
+    private let mediaIndex: Int
 
     // MARK: - Types
 
@@ -60,9 +63,10 @@ class PlexStreamingManager {
 
     // MARK: - Initialization
 
-    init(baseUrl: String, token: String) {
+    init(baseUrl: String, token: String, mediaIndex: Int = 0) {
         self.baseUrl = baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         self.token = token
+        self.mediaIndex = mediaIndex
         self.clientId = Self.getOrCreateClientId()
 
         print("📡 [PlexStreaming] Initialized: \(baseUrl)")
@@ -75,6 +79,8 @@ class PlexStreamingManager {
         ratingKey: String,
         options: StreamingOptions = StreamingOptions()
     ) async throws -> StreamingDecision {
+        // This manager talks to one server: a scoped key (`<serverId>:<key>`) names that server's key.
+        let ratingKey = PlexRef.split(ratingKey).ratingKey
         let sessionId = UUID().uuidString
 
         // Build decision URL
@@ -99,8 +105,11 @@ class PlexStreamingManager {
         // Parse JSON response
         let response = try JSONDecoder().decode(DecisionResponse.self, from: data)
 
+        // The answer lists the file that was asked for, alone or among the entry's files.
+        let files = response.MediaContainer?.Metadata?.first?.Media ?? []
+        let media = files.count > 1 && files.indices.contains(mediaIndex) ? files[mediaIndex] : files.first
         guard let container = response.MediaContainer,
-              let part = container.Metadata?.first?.Media?.first?.Part?.first else {
+              let part = media?.Part?.first else {
             throw NSError(domain: "PlexStreaming", code: -1,
                          userInfo: [NSLocalizedDescriptionKey: "Invalid decision response"])
         }
@@ -113,8 +122,6 @@ class PlexStreamingManager {
         let audioDecision = audioStream?.decision ?? "copy"
         let videoCodec = videoStream?.codec ?? "unknown"
         let audioCodec = audioStream?.codec ?? "unknown"
-
-        let media = container.Metadata?.first?.Media?.first
 
         print("📊 [PlexStreaming] Decision:")
         print("   DirectPlay Code: \(container.directPlayDecisionCode ?? -1)")
@@ -179,7 +186,7 @@ class PlexStreamingManager {
 
         var params: [URLQueryItem] = [
             URLQueryItem(name: "path", value: "/library/metadata/\(ratingKey)"),
-            URLQueryItem(name: "mediaIndex", value: "0"),
+            URLQueryItem(name: "mediaIndex", value: String(mediaIndex)),
             URLQueryItem(name: "partIndex", value: "0"),
             URLQueryItem(name: "protocol", value: options.streamingProtocol),
             URLQueryItem(name: "directPlay", value: options.directPlay ? "1" : "0"),
@@ -235,7 +242,7 @@ class PlexStreamingManager {
         var params: [URLQueryItem] = [
             URLQueryItem(name: "hasMDE", value: "1"),
             URLQueryItem(name: "path", value: "/library/metadata/\(ratingKey)"),
-            URLQueryItem(name: "mediaIndex", value: "0"),
+            URLQueryItem(name: "mediaIndex", value: String(mediaIndex)),
             URLQueryItem(name: "partIndex", value: "0"),
             URLQueryItem(name: "protocol", value: options.streamingProtocol),
             URLQueryItem(name: "fastSeek", value: "1"),
@@ -290,14 +297,15 @@ class PlexStreamingManager {
         return "\(baseUrl)\(partKey)?X-Plex-Token=\(token)"
     }
 
-    /// The original file's part path ("/library/parts/…/file.mkv") of the first media
-    /// part, from the server's metadata. AetherEngine reads that file directly.
+    /// The original file's part path ("/library/parts/…/file.mkv") of this manager's
+    /// file, from the server's metadata. AetherEngine reads that file directly.
     func directPlayPartKey(ratingKey: String) async throws -> String {
         try await directPlayPart(ratingKey: ratingKey).key
     }
 
-    /// The first media part's path and the media's width (for the quality list).
+    /// The file's part path and its width (for the quality list).
     func directPlayPart(ratingKey: String) async throws -> (key: String, width: Int?) {
+        let ratingKey = PlexRef.split(ratingKey).ratingKey
         // Fetch metadata to get file path
         let metaURLString = "\(baseUrl)/library/metadata/\(ratingKey)?X-Plex-Token=\(token)"
 
@@ -320,14 +328,16 @@ class PlexStreamingManager {
         // Parse JSON to get Media.Part.key
         let response = try JSONDecoder().decode(MetadataResponse.self, from: data)
 
-        guard let partKey = response.MediaContainer?.Metadata?.first?.Media?.first?.Part?.first?.key else {
+        let files = response.MediaContainer?.Metadata?.first?.Media ?? []
+        let media = files.indices.contains(mediaIndex) ? files[mediaIndex] : files.first
+        guard let partKey = media?.Part?.first?.key else {
             throw NSError(
                 domain: "PlexStreaming",
                 code: -1,
                 userInfo: [NSLocalizedDescriptionKey: "No part key found in metadata"]
             )
         }
-        return (partKey, response.MediaContainer?.Metadata?.first?.Media?.first?.width)
+        return (partKey, media?.width)
     }
 
     /// Request headers that identify this client to the server (also used when the

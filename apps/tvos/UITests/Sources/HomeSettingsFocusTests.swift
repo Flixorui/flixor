@@ -79,6 +79,9 @@ final class HomeSettingsFocusTests: XCTestCase {
     func testHeroArrowsStepThroughFeaturedTitles() throws {
         launchHome()
         waitFor("the hero", timeout: 20) { self.place.hasPrefix("home.hero.") }
+        // The featured titles arrive as the servers answer: one title at first is not the final word.
+        let deadline = Date().addingTimeInterval(20)
+        while !value.contains(" hero="), Date() < deadline { Thread.sleep(forTimeInterval: 0.5) }
         try XCTSkipUnless(value.contains(" hero="), "The hero has a single title here (\(value))")
         XCTAssertTrue(value.contains(" hero=1/"), value)
         press(.right)

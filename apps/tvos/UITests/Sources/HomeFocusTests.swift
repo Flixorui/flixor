@@ -26,6 +26,23 @@ final class HomeFocusTests: XCTestCase {
         app.launch()
         XCTAssertTrue(surface.waitForExistence(timeout: 30), "The new shell did not appear")
         waitFor("rows to load", timeout: 40) { self.rowCount > 1 }
+        waitForRowsToSettle()
+    }
+
+    /// With several Plex servers, rows keep arriving as each server answers, and a row that arrives
+    /// above the focused one moves it down the list (focus stays on its card). These tests name rows
+    /// by their place in the list, so they start once the list has stopped growing.
+    private func waitForRowsToSettle() {
+        let deadline = Date().addingTimeInterval(120)
+        var count = rowCount
+        var since = Date()
+        while Date() < deadline, Date().timeIntervalSince(since) < 6 {
+            Thread.sleep(forTimeInterval: 0.5)
+            if rowCount != count {
+                count = rowCount
+                since = Date()
+            }
+        }
     }
 
     // MARK: Tests
@@ -130,9 +147,10 @@ final class HomeFocusTests: XCTestCase {
     }
 
     func testDetailsOpensAndBackReturnsToTheCard() {
-        press(.down)
+        // The second row: with a Plex account the first is Continue Watching, where Select plays.
+        press(.down, 2)
         press(.right, 2)
-        XCTAssertEqual(place, "home.row.0.2")
+        XCTAssertEqual(place, "home.row.1.2")
         press(.select)
         waitFor("Details to open", timeout: 10) { self.place == "details.actions.0" }
         press(.right)
@@ -144,7 +162,9 @@ final class HomeFocusTests: XCTestCase {
         press(.menu)
         XCTAssertEqual(place, "details.actions.1", "Back inside Details returns to the actions first")
         press(.menu)
-        waitFor("Details to close", timeout: 5) { self.place == "home.row.0.2" }
+        // Back on the card it came from. A slow Plex server may have added rows above it meanwhile,
+        // which moves its row down the list: the column is what must hold.
+        waitFor("Details to close", timeout: 5) { self.place.hasPrefix("home.row.") && self.place.hasSuffix(".2") }
     }
 
     func testStageTrailerStartsAfterResting() {

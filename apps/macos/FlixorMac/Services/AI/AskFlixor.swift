@@ -868,7 +868,7 @@ actor AskToolbox {
         return Self.json(hits.enumerated().map { index, hit -> [String: Any] in
             let isMovie = hit.type == "movie"
             let item = MediaItem(
-                id: "plex:\(hit.ratingKey)", title: hit.title ?? "", type: isMovie ? "movie" : "show", thumb: hit.thumb, art: nil,
+                id: PlexRef.id(ratingKey: hit.ratingKey), title: hit.title ?? "", type: isMovie ? "movie" : "show", thumb: hit.thumb, art: nil,
                 year: hit.year, rating: nil, duration: nil, viewOffset: nil, summary: nil,
                 grandparentTitle: nil, grandparentThumb: nil, grandparentArt: nil, grandparentRatingKey: nil,
                 parentIndex: nil, index: nil, parentRatingKey: nil, parentTitle: nil, leafCount: nil, viewedLeafCount: nil
@@ -878,7 +878,7 @@ actor AskToolbox {
                 posterURL: posters[index],
                 subtitle: [hit.year.map(String.init), String(localized: "On your Plex"), hit.quality].compactMap { $0 }.joined(separator: " · ")
             ))
-            return ["ref": "plex:\(hit.ratingKey)", "title": hit.title ?? "", "year": hit.year ?? 0,
+            return ["ref": PlexRef.id(ratingKey: hit.ratingKey), "title": hit.title ?? "", "year": hit.year ?? 0,
                     "type": isMovie ? "movie" : "tv", "quality": hit.quality ?? "unknown"]
         })
     }

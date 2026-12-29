@@ -101,6 +101,7 @@ extension StagePlayerSession {
         recovery.attempts = 0
         recovery.failedURLs = []
         recovery.results = nil
+        triedCopyKeys = []
     }
 
     /// The Mac's handlePlaybackFailure for addon sources.

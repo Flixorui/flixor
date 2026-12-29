@@ -96,6 +96,15 @@ public class FlixorCore: ObservableObject {
     private var _tmdb: TMDBService?
     private var _trakt: TraktService?
 
+    /// Every Plex server of the account, connected at once. `plexServer` is its home server.
+    public let plexPool = PlexServerPool()
+    /// Copies watched state and resume points to the other servers that have a title (PlexWatchSync).
+    public private(set) lazy var plexWatchSync: PlexWatchSync = {
+        let sync = PlexWatchSync(pool: plexPool)
+        sync.account = { [weak self] in self?.currentProfileId ?? "main" }
+        return sync
+    }()
+
     // MARK: - State
 
     @Published public private(set) var plexToken: String?
@@ -273,6 +282,56 @@ public class FlixorCore: ObservableObject {
         print("✅ [FlixorCore] Plex authentication completed")
     }
 
+    // MARK: - Plex Server Pool
+
+    /// Hands the current session to the pool: the home server as connected here,
+    /// the others found through plex.tv with the active (profile) token.
+    private func syncPlexPool() {
+        guard let config, let token = plexToken else {
+            plexPool.clear()
+            return
+        }
+        let auth = plexAuth
+        #if DEBUG
+        if let standIns = debugPlexServers {
+            plexPool.configure(home: currentServer, homeConnection: currentConnection, homeService: _plexServer,
+                               clientId: config.clientId, cache: cache, fetchServers: { standIns })
+            return
+        }
+        #endif
+        plexPool.configure(
+            home: currentServer,
+            homeConnection: currentConnection,
+            homeService: _plexServer,
+            clientId: config.clientId,
+            cache: cache,
+            fetchServers: { try await auth.getServers(token: token) },
+            moveHome: { [weak self] server, connection in
+                _ = try? await self?.connectToPlexServerWithUri(server, uri: connection.uri)
+            }
+        )
+    }
+
+    #if DEBUG
+    private var debugPlexServers: [PlexServerResource]?
+
+    /// Tests: the app's Plex servers become these stand-ins (apps/tvos/scripts/plex-standin.py), the
+    /// first one as the home server. In memory only: the stored session is not replaced, and the
+    /// account (profiles, watchlist) stays the signed-in one.
+    public func debugUsePlexServers(_ servers: [PlexServerResource]) {
+        guard let config, plexToken != nil, let home = servers.first, let connection = home.connections.first else {
+            print("⚠️ [FlixorCore] Stand-in servers need a signed-in Plex account and at least one server")
+            return
+        }
+        debugPlexServers = servers
+        currentServer = home
+        currentConnection = connection
+        _plexServer = PlexServerService(baseUrl: connection.uri, token: home.accessToken, clientId: config.clientId, cache: cache)
+        print("🧪 [FlixorCore] Using \(servers.count) stand-in Plex servers: \(servers.map(\.name).joined(separator: ", "))")
+        syncPlexPool()
+    }
+    #endif
+
     // MARK: - Plex Session Restoration
 
     private func restorePlexSession() async -> Bool {
@@ -284,10 +343,14 @@ public class FlixorCore: ObservableObject {
             // Verify main account token is still valid
             do {
                 _ = try await plexAuth.getUser(token: storedAuth.token)
-            } catch {
-                // Token invalid, clear stored auth
+            } catch PlexAuthError.invalidToken {
+                // plex.tv says the token is no longer good: the sign-in is over.
                 try? await secureStorage.remove(StorageKeys.plexToken)
                 return false
+            } catch {
+                // plex.tv did not answer (no network, a timeout, an outage): that says nothing about
+                // the token. Keep the sign-in and carry on; a server on the local network still plays.
+                print("⚠️ [FlixorCore] Could not check the Plex sign-in (\(error.localizedDescription)); keeping it")
             }
 
             // Restore state
@@ -391,6 +454,7 @@ public class FlixorCore: ObservableObject {
                 print("✅ [FlixorCore] Plex session restored (main account)")
             }
             print("✅ [FlixorCore] Restored connection to \(storedAuth.server.name)")
+            syncPlexPool()
             return true
         } catch {
             print("⚠️ [FlixorCore] Failed to restore Plex session: \(error)")
@@ -493,6 +557,7 @@ public class FlixorCore: ObservableObject {
         ))
 
         print("✅ [FlixorCore] Connected to server: \(server.name)")
+        syncPlexPool()
         return connection
     }
 
@@ -542,6 +607,7 @@ public class FlixorCore: ObservableObject {
         ))
 
         print("✅ [FlixorCore] Connected to server: \(server.name) via \(uri)")
+        syncPlexPool()
         return connection
     }
 
@@ -560,6 +626,8 @@ public class FlixorCore: ObservableObject {
         currentProfile = nil
         _plexTv = nil
         _plexServer = nil
+        plexPool.clear()
+        plexWatchSync.forget()
 
         // Clear storage
         try? await secureStorage.remove(StorageKeys.plexToken)
@@ -686,6 +754,7 @@ public class FlixorCore: ObservableObject {
             ))
         }
 
+        syncPlexPool()
         print("✅ [FlixorCore] Switched to profile: \(user.title)")
     }
 
@@ -753,6 +822,7 @@ public class FlixorCore: ObservableObject {
             ))
         }
 
+        syncPlexPool()
         print("✅ [FlixorCore] Switched to main account")
     }
 

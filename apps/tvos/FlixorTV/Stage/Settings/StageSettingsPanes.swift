@@ -133,9 +133,11 @@ extension StageSettingsController {
                 action("plex.signin", "Sign In with a Code", "Shows a code to enter at plex.tv/link") { [weak self] in self?.startLinking?() },
             ])]
         }
-        let active = servers.first { $0.isActive == true }
+        let pool = FlixorCore.shared.plexPool
+        let connected = pool.servers.filter(\.isActive).count
         var account: [StageSetting] = [
-            info("plex.server", "Connected to", active?.name ?? "No server"),
+            info("plex.server", "Connected to", pool.servers.count == 1 ? (pool.servers.first.map { $0.isActive ? $0.name : "No server" } ?? "No server")
+                : (connected == 0 ? "No server" : "\(connected) of \(pool.servers.count) servers")),
         ]
         if let profile = session.activeProfile {
             account.insert(info("plex.profile", "Watching as", profile.title), at: 0)
@@ -145,22 +147,38 @@ extension StageSettingsController {
         }
         var sections = [StageSettingSection(title: "Account", note: plexMessage, items: account)]
 
-        if !servers.isEmpty {
-            sections.append(StageSettingSection(title: "Servers", note: "Select a server to play from it.", items: servers.map { server in
-                let isActive = server.isActive == true
-                let state = connectingServerID == server.id ? "Connecting…" : (isActive ? "Active" : "Connect")
-                return StageSetting(
-                    id: "plex.server.\(server.id)",
-                    title: server.name,
-                    subtitle: server.owned == true ? "Your server" : "Shared with you",
-                    kind: isActive ? .info(state) : .action { [weak self] in self?.connect(to: server) },
-                    enabled: connectingServerID == nil || connectingServerID == server.id
-                )
-            }))
+        // Every server of the account, each with a switch: Home, Library and Search show what is on
+        // all the servers that are on.
+        if !pool.servers.isEmpty {
+            let several = pool.servers.count > 1
+            sections.append(StageSettingSection(
+                title: "Servers",
+                note: several ? "Flixor shows what is on every server that is switched on. A slow server fills in after the others." : nil,
+                items: pool.servers.map { server in
+                    StageSetting(id: "plex.server.\(server.id)", title: server.name, subtitle: server.statusLine,
+                                 kind: .toggle(server.isEnabled) { on in pool.setEnabled(on, serverId: server.id) })
+                }
+            ))
+            if several {
+                let preference = PlexCopyPreference.current
+                sections.append(StageSettingSection(title: "The Same Title on Several Servers", items: [
+                    choice("plex.copy", "Preferred Copy",
+                           preference == .bestQuality ? "The best picture plays; a relayed server comes last" : "The first server in your order that has the title plays",
+                           options: [(PlexCopyPreference.bestQuality, "Best Quality"), (.serverOrder, "Server Order")], current: preference) { [weak self] picked in
+                        PlexCopyPreference.current = picked
+                        self?.refresh()
+                    },
+                    action("plex.order", "Server Order", preference == .bestQuality ? "Decides between copies of the same quality" : "Decides which copy plays") { [weak self] in
+                        self?.openServerOrder()
+                    },
+                    defaultsToggle("plex.sync", "Sync Watch State Across Servers", "Watched, unwatched and where you stopped are copied to every server that has the title",
+                                   get: { PlexServerPool.syncsWatchState }, set: { PlexServerPool.syncsWatchState = $0 }),
+                ]))
+            }
         }
         sections.append(StageSettingSection(title: "Session", items: [
-            action("plex.refresh", "Refresh Servers") { [weak self] in
-                Task { await self?.refreshServers() }
+            action("plex.refresh", "Refresh Servers", "Looks for your servers again and reconnects the ones that are offline") {
+                pool.refresh()
             },
             action("plex.signout", "Sign Out of Plex", destructive: true) { [weak self] in self?.signOut() },
         ]))
@@ -176,10 +194,10 @@ extension StageSettingsController {
             ])]
         }
         let settings = settings
-        // An empty list means every library is on.
-        let enabledKeys = Set(settings.enabledLibraryKeys)
+        // An empty list means every library is on; so does a server the list was never edited for.
+        let filter = PlexLibraryFilter(enabledKeys: settings.enabledLibraryKeys)
         let allKeys = libraries.map(\.key)
-        func isOn(_ key: String) -> Bool { enabledKeys.isEmpty || enabledKeys.contains(key) }
+        func isOn(_ key: String) -> Bool { filter.shows(key) }
         return [StageSettingSection(
             title: "Plex Libraries",
             note: "Hidden libraries leave the Library tabs and Home.",
@@ -189,10 +207,7 @@ extension StageSettingsController {
                     title: library.title ?? "Library \(library.key)",
                     subtitle: library.type == "show" ? "TV Shows" : (library.type == "movie" ? "Movies" : library.type.capitalized),
                     kind: .toggle(isOn(library.key)) { on in
-                        var keys = enabledKeys.isEmpty ? Set(allKeys) : enabledKeys
-                        if on { keys.insert(library.key) } else { keys.remove(library.key) }
-                        // Everything on is stored as "no restriction".
-                        settings.enabledLibraryKeys = keys.count == allKeys.count || keys.isEmpty ? [] : allKeys.filter(keys.contains)
+                        settings.enabledLibraryKeys = filter.storing(library.key, on: on, all: allKeys)
                     }
                 )
             }

@@ -95,12 +95,13 @@ class AVKitPlayerController: ObservableObject, PlayerController {
 
     /// - Parameter headers: request headers for a direct address (addon sources).
     func loadFile(_ url: String, headers: [String: String]) {
-        print("📺 [AVKit] Loading \(url.hasPrefix("plex:") ? url : (URL(string: url)?.host ?? "address"))")
+        print("📺 [AVKit] Loading \(PlexRef.isPlex(url) ? url : (URL(string: url)?.host ?? "address"))")
         state = .loading
+        lastLoadError = nil
         plexModeLabel = nil
 
         // Accept either `plex:<ratingKey>` IDs or metadata URLs.
-        if url.hasPrefix("plex:") || url.contains("/library/metadata/") {
+        if PlexRef.isPlex(url) || url.contains("/library/metadata/") {
             loadPlexContent(url)
         } else {
             loadDirectURL(url, headers: headers)
@@ -146,7 +147,7 @@ class AVKitPlayerController: ObservableObject, PlayerController {
         Task {
             do {
                 // Server, the connection the app is using, and its token (shared with mpv and AetherEngine).
-                let connection = try await StagePlexPlayback.resolveConnection(errorDomain: "AVKit")
+                let connection = try await StagePlexPlayback.resolveConnection(for: ratingKey, errorDomain: "AVKit")
                 let baseUrl = connection.baseUrl
                 let token = connection.token
                 print("📡 [AVKit] Server URL: \(baseUrl)")
@@ -156,7 +157,7 @@ class AVKitPlayerController: ObservableObject, PlayerController {
                 self.plexToken = token
 
                 // Now call Plex server directly using PlexStreamingManager
-                streamingManager = PlexStreamingManager(baseUrl: baseUrl, token: token)
+                streamingManager = PlexStreamingManager(baseUrl: baseUrl, token: token, mediaIndex: connection.mediaIndex)
 
                 // Check if device supports HDR playback
                 let supportsHDR = AVPlayer.eligibleForHDRPlayback
@@ -177,9 +178,21 @@ class AVKitPlayerController: ObservableObject, PlayerController {
                 await loadWithDecision(decision)
             } catch {
                 print("❌ [AVKit] Streaming failed: \(error)")
-                state = .error(error)
+                failLoad(error)
             }
         }
+    }
+
+    /// Why the last Plex load stopped before there was anything to play (the server did not answer,
+    /// refused, or had no stream to give).
+    private(set) var lastLoadError: String?
+
+    /// A Plex title that could not be loaded: the session is told, so it can try another way
+    /// (it would otherwise wait on "loading" for good).
+    private func failLoad(_ error: Error) {
+        lastLoadError = error.localizedDescription
+        state = .error(error)
+        onEvent?("file-error")
     }
 
     private func loadWithDecision(_ decision: PlexStreamingManager.StreamingDecision) async {
@@ -210,7 +223,7 @@ class AVKitPlayerController: ObservableObject, PlayerController {
                     finalURLString = try await startStreamSession(url: url, sessionId: decision.sessionId)
                 } catch {
                     print("❌ [AVKit] Failed to start DirectStream session: \(error)")
-                    state = .error(error)
+                    failLoad(error)
                     return
                 }
             } else {
@@ -230,7 +243,7 @@ class AVKitPlayerController: ObservableObject, PlayerController {
                     finalURLString = try await startStreamSession(url: url, sessionId: decision.sessionId)
                 } catch {
                     print("❌ [AVKit] Failed to start transcode session: \(error)")
-                    state = .error(error)
+                    failLoad(error)
                     return
                 }
             } else {
@@ -240,7 +253,7 @@ class AVKitPlayerController: ObservableObject, PlayerController {
 
         guard let url = URL(string: finalURLString) else {
             print("❌ [AVKit] Invalid stream URL")
-            state = .error(NSError(domain: "AVKit", code: -1))
+            failLoad(NSError(domain: "AVKit", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid stream address"]))
             return
         }
 
@@ -796,15 +809,15 @@ class AVKitPlayerController: ObservableObject, PlayerController {
             await loadWithDecision(decision)
         } catch {
             print("❌ [AVKit] Retry failed: \(error)")
-            state = .error(error)
+            failLoad(error)
         }
     }
 
     // MARK: - URL Parsing
 
     private func parsePlexRatingKey(_ url: String) -> String? {
-        if url.hasPrefix("plex:") {
-            let key = String(url.dropFirst("plex:".count))
+        if PlexRef.isPlex(url) {
+            let key = PlexRef.scopedKey(of: url) ?? ""
             return key.isEmpty ? nil : key
         }
 
