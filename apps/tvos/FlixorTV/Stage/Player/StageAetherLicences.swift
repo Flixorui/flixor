@@ -21,13 +21,13 @@ extension StageSettingsController {
             title: "Open-Source Licences",
             note: "The AetherEngine player uses these components. AetherEngine © Vincent Herbst, LGPL-3.0 with an App Store exception. The full licence texts are included in the app. This build includes AetherEngine's optional components (TrueHD Atmos and DTS:X height rendering, Dolby Vision Profile 5 stills, and Dolby Vision Profile 7 curve fold and dual-layer composition), which may be subject to third-party patent licensing.",
             items: [
-                row("aether", "AetherEngine 7.78.0", "github.com/superuser404notfound/AetherEngine", "LGPL-3.0"),
-                row("ffmpeg", "FFmpeg 8.1.3 (FFmpegBuild 3.19.3)", "github.com/superuser404notfound/FFmpegBuild", "LGPL-2.1+"),
+                row("aether", "AetherEngine 7.87.0", "github.com/superuser404notfound/AetherEngine", "LGPL-3.0"),
+                row("ffmpeg", "FFmpeg 9.1 (FFmpegBuild 4.4.0)", "github.com/superuser404notfound/FFmpegBuild", "LGPL-2.1+"),
                 row("dav1d", "dav1d", "© 2018-2019 VideoLAN and dav1d authors", "BSD-2-Clause"),
                 row("zimg", "zimg", "Sekrit-Twc and contributors", "WTFPL"),
                 row("zvbi", "libzvbi", "Teletext decoding · ure.c under MIT", "LGPL-2.0+"),
                 row("dovi", "libdovi (dovi_tool)", "© quietvoid and contributors", "MIT"),
-                row("truehd", "LibTrueHD 3.2.0", "© Quick104, Vincent Herbst · truehd and oamd crates © Rainbaby and the truehdd contributors", "MIT, Apache-2.0"),
+                row("truehd", "LibTrueHD 3.3.0", "© Quick104, Vincent Herbst · truehd and oamd crates © Rainbaby and the truehdd contributors", "MIT, Apache-2.0"),
                 row("anime4k", "Anime4K", "© 2019-2021 bloc97", "MIT"),
             ]
         )

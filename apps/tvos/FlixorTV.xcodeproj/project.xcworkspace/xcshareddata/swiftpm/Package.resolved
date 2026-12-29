@@ -5,8 +5,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/superuser404notfound/AetherEngine",
       "state" : {
-        "revision" : "be269bb8ce92bd983bb9210636accbbc88060b70",
-        "version" : "7.78.0"
+        "revision" : "5e6a6ca964baa62ad8131952d6800f842d9d5b8d",
+        "version" : "7.87.0"
       }
     },
     {
@@ -14,8 +14,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/superuser404notfound/FFmpegBuild",
       "state" : {
-        "revision" : "719c466b737f227b491a3a2c63083dbac1969336",
-        "version" : "3.19.3"
+        "revision" : "a3f67010553d887dbd92d27f928d03007f941391",
+        "version" : "4.4.0"
       }
     },
     {
@@ -23,8 +23,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/superuser404notfound/LibDovi",
       "state" : {
-        "revision" : "caff700968700467c089a3f38c8b4180620518b5",
-        "version" : "2.2.0"
+        "revision" : "7af1242159484b6954aec4a8d7ced1ede10acc2c",
+        "version" : "2.3.0"
       }
     },
     {
@@ -32,8 +32,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/superuser404notfound/LibTrueHD",
       "state" : {
-        "revision" : "12b26e487a2ade918e53380d47f5727883fedafc",
-        "version" : "3.2.0"
+        "revision" : "311cbeca7fb72cf53abc94721adcdf58ccca3c75",
+        "version" : "3.3.0"
       }
     },
     {

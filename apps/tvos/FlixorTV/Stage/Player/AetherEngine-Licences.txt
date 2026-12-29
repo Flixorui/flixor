@@ -1,12 +1,12 @@
 Open-source components of the AetherEngine playback engine in Flixor for Apple TV
 ================================================================================
 
-AetherEngine 7.78.0, LGPL-3.0 with an App Store / DRM exception. Linked into FlixorAether.framework.
-Source of the exact version used: https://github.com/superuser404notfound/AetherEngine/tree/7.78.0 (unmodified)
-FFmpeg n8.1.3 through FFmpegBuild 3.19.3, dynamically linked (AetherLib*.framework).
-Source and build script: https://github.com/superuser404notfound/FFmpegBuild/tree/3.19.3
-libdovi through LibDovi 2.2.0: https://github.com/superuser404notfound/LibDovi/tree/2.2.0
-LibTrueHD 3.2.0 (TrueHD Atmos decoding for height channels): https://github.com/superuser404notfound/LibTrueHD/tree/3.2.0
+AetherEngine 7.87.0, LGPL-3.0 with an App Store / DRM exception. Linked into FlixorAether.framework.
+Source of the exact version used: https://github.com/superuser404notfound/AetherEngine/tree/7.87.0 (unmodified)
+FFmpeg n9.1 through FFmpegBuild 4.4.0, dynamically linked (AetherLib*.framework).
+Source and build script: https://github.com/superuser404notfound/FFmpegBuild/tree/4.4.0
+libdovi through LibDovi 2.3.0: https://github.com/superuser404notfound/LibDovi/tree/2.3.0
+LibTrueHD 3.3.0 (TrueHD Atmos decoding for height channels): https://github.com/superuser404notfound/LibTrueHD/tree/3.3.0
 
 The optional components built into this app (TrueHD Atmos and DTS:X height rendering, Dolby Vision
 Profile 5 stills, the Dolby Vision Profile 7 curve fold and the Profile 7 dual-layer composer) may be
