@@ -84,7 +84,7 @@ extension StageSettingsController {
             StageSettingSection(title: "Ratings", note: "Automatic uses MyBluray first, then Plex, then MDBList, then TMDB. A source with nothing for a title falls back to Automatic. MyBluray and MDBList need their keys in Settings.",
                                 items: RatingKind.allCases.map(ratingRow)),
             StageSettingSection(title: "Metadata", note: "These settings apply to movie and TV show detail pages.", items: [
-                StageSetting(id: "details.external", title: "Prefer TMDB Metadata", subtitle: "Use TMDB titles and summaries over Plex's",
+                StageSetting(id: "details.external", title: "Prefer TMDB Metadata", subtitle: "Use TMDB titles and summaries over Plex's. Always on for a TMDB language other than English.",
                              kind: .toggle(settings.preferExternalMetadata) { settings.preferExternalMetadata = $0 }),
             ]),
         ]

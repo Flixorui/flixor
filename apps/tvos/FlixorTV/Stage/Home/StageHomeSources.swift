@@ -168,6 +168,7 @@ actor StageCatalogMapper {
         guard let response = try? await FlixorCore.shared.tmdb.findByExternalId(imdbId) else { return nil }
         let match = isSeries ? (response.tvResults.first ?? response.movieResults.first) : (response.movieResults.first ?? response.tvResults.first)
         tmdbIdCache[imdbId] = match?.id
+        if let match { TitleReleases.note(isSeries ? "tv" : "movie", match.id, match.releaseDate ?? match.firstAirDate) }
         if let path = match?.posterPath { posterPathCache[imdbId] = path }
         return match?.id
     }
@@ -306,6 +307,7 @@ final class StageStremioHome: ObservableObject {
         }
         return (response?.results ?? []).prefix(20).map { result in
             let date = media == .movie ? result.releaseDate : result.firstAirDate
+            TitleReleases.note(media.rawValue, result.id, date)
             return MediaItem(
                 id: "tmdb:\(media.rawValue):\(result.id)",
                 title: result.title ?? result.name ?? "",

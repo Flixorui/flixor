@@ -158,6 +158,7 @@ final class TVSearchViewModel: ObservableObject {
 
             var combined: [SearchResult] = []
             for item in movieResponse.results.prefix(8) {
+                TitleReleases.note("movie", item.id, item.release_date)
                 // The poster, which carries the title: the row shows portrait cards (the Mac's rule).
                 let imageURL = ImageService.shared.proxyImageURL(
                     url: item.poster_path.flatMap { "https://image.tmdb.org/t/p/w500\($0)" }
@@ -184,6 +185,7 @@ final class TVSearchViewModel: ObservableObject {
             }
 
             for item in showResponse.results.prefix(8) {
+                TitleReleases.note("tv", item.id, item.first_air_date)
                 // The poster, which carries the title: the row shows portrait cards (the Mac's rule).
                 let imageURL = ImageService.shared.proxyImageURL(
                     url: item.poster_path.flatMap { "https://image.tmdb.org/t/p/w500\($0)" }
@@ -226,6 +228,7 @@ final class TVSearchViewModel: ObservableObject {
 
             var movieItems: [SearchResult] = []
             for item in movieResponse.results.prefix(8) {
+                TitleReleases.note("movie", item.id, item.release_date)
                 let imageURL = ImageService.shared.proxyImageURL(
                     url: item.backdrop_path.flatMap { "https://image.tmdb.org/t/p/w780\($0)" }
                 ) ?? ImageService.shared.proxyImageURL(
@@ -252,6 +255,7 @@ final class TVSearchViewModel: ObservableObject {
 
             var showItems: [SearchResult] = []
             for item in showResponse.results.prefix(8) {
+                TitleReleases.note("tv", item.id, item.first_air_date)
                 let imageURL = ImageService.shared.proxyImageURL(
                     url: item.backdrop_path.flatMap { "https://image.tmdb.org/t/p/w780\($0)" }
                 ) ?? ImageService.shared.proxyImageURL(
@@ -487,6 +491,7 @@ final class TVSearchViewModel: ObservableObject {
             var allGenres = Set<Int>()
 
             for item in response.results.prefix(24) {
+                if item.media_type != "person" { TitleReleases.note(item.media_type, item.id, item.release_date ?? item.first_air_date) }
                 let genreIds = item.genre_ids ?? []
                 genreIds.forEach { allGenres.insert($0) }
 
@@ -566,6 +571,7 @@ final class TVSearchViewModel: ObservableObject {
 
                 var movies: [SearchResult] = []
                 for item in movieResult.results.prefix(8) {
+                    TitleReleases.note("movie", item.id, item.release_date)
                     movies.append(
                         SearchResult(
                             id: "tmdb:movie:\(item.id)",
@@ -588,6 +594,7 @@ final class TVSearchViewModel: ObservableObject {
 
                 var shows: [SearchResult] = []
                 for item in showResult.results.prefix(8) {
+                    TitleReleases.note("tv", item.id, item.first_air_date)
                     shows.append(
                         SearchResult(
                             id: "tmdb:tv:\(item.id)",

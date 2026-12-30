@@ -97,10 +97,10 @@ extension StageSettingsController {
             ]),
             StageSettingSection(title: "Search", items: [
                 stageSettingToggle("content.searchDiscover", "Suggestions Before You Type", "Trending titles and genres on the empty Search page", isOn: settings.showSearchDiscoverContent) { settings.showSearchDiscoverContent = $0 },
-                stageSettingToggle("content.voice", "Dictation", "Hold the microphone button on the remote to speak a search", isOn: settings.voiceInputEnabled) { settings.voiceInputEnabled = $0 },
+                stageSettingToggle("content.voice", "Dictation", "Offer the remote\u{2019}s microphone for searches and questions. The Apple TV keyboard keeps its own microphone.", isOn: settings.voiceInputEnabled) { settings.voiceInputEnabled = $0 },
             ]),
             StageSettingSection(title: "Releases", items: [
-                stageSettingToggle("content.unreleased", "Hide Unreleased Titles", isOn: settings.hideUnreleasedContent) { settings.hideUnreleasedContent = $0 },
+                stageSettingToggle("content.unreleased", "Hide Unreleased Titles", "On Home, New & Popular and Search, with the Coming Soon rows. Your library and My List keep everything.", isOn: settings.hideUnreleasedContent) { settings.hideUnreleasedContent = $0 },
             ]),
         ]
     }

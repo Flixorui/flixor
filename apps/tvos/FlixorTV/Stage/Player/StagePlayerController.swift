@@ -296,7 +296,7 @@ final class StagePlayerController: ObservableObject, StageScreen, StageDescribin
             case .playing: return session.isPaused ? "paused" : "playing"
             }
         }()
-        var extra = ""
+        var extra = session.isBuffering ? " buffering" : ""
         if let marker = session.currentMarker { extra += " marker=\(marker.type)" }
         if let count = session.nextCountdown { extra += " next=\(count)" }
         if let xray = session.xray {

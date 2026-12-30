@@ -54,7 +54,7 @@ extension StageAskController: StageSpeaking {
         case .openSettings: return "Open AI Settings, button"
         case .composer:
             if model.isSending { return "Stop, the answer is being written" }
-            return model.messages.isEmpty ? "Ask Flixor, select to type or hold the mic to dictate" : "Ask a follow-up, select to type or hold the mic to dictate"
+            return "\(model.messages.isEmpty ? "Ask Flixor" : "Ask a follow-up"), \(StageDictation.hint)"
         case .conversation(let index):
             guard model.conversations.indices.contains(index) else { return nil }
             let conversation = model.conversations[index]
@@ -71,7 +71,7 @@ extension StageSearchController: StageSpeaking {
         let column = board.currentColumn
         switch row.id {
         case RowID.field:
-            return StageSpoken.join(["Search", query.isEmpty ? "empty" : query, "select to type or hold the mic to dictate"])
+            return StageSpoken.join(["Search", query.isEmpty ? "empty" : query, StageDictation.hint])
         case RowID.keys:
             let key = Self.keys[column]
             switch key {
@@ -110,4 +110,11 @@ extension StageRecapController: StageSpeaking {
         if let error { return StageSpoken.join([heading, error]) }
         return StageSpoken.join([heading, "writing your recap"])
     }
+}
+
+/// How to enter text, with the remote's microphone unless Settings > Content > Dictation is off.
+@MainActor
+enum StageDictation {
+    static var isOffered: Bool { TVProfileSettings.shared.voiceInputEnabled }
+    static var hint: String { isOffered ? "select to type or hold the mic to dictate" : "select to type" }
 }

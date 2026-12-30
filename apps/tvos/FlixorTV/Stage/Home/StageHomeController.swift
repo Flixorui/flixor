@@ -54,6 +54,10 @@ final class StageHomeController: ObservableObject, StageTab {
         var badges: [String: String] = [:]
         /// Where the row comes from (an addon name), for the row editor.
         var detail: String?
+
+        func with(items: [MediaItem]) -> Row {
+            Row(id: id, title: title, kind: kind, items: items, badges: badges, detail: detail)
+        }
     }
 
     enum HeroAction: Int, CaseIterable {
@@ -213,7 +217,7 @@ final class StageHomeController: ObservableObject, StageTab {
 
     func rebuild() {
         if let rowsOverride {
-            let built = rowsOverride()
+            let built = released(rowsOverride())
             let rowsChanged = built != rows
             if rowsChanged { replaceRows(built) }
             isLoading = built.isEmpty
@@ -224,9 +228,10 @@ final class StageHomeController: ObservableObject, StageTab {
         }
         // Rows in their default order, then the row list's order, names and
         // hidden rows (Settings > Home > Rows), as on the Mac.
-        let available = homeRows()
-        continueWatchingRowID = available.first { $0.id == homeContinueWatchingRowId }?.id
-        registerRows(available)
+        let found = homeRows()
+        continueWatchingRowID = found.first { $0.id == homeContinueWatchingRowId }?.id
+        registerRows(found)
+        let available = released(found)
         let built = arranged(available)
         let heroes = heroItems(from: available)
 
@@ -242,6 +247,23 @@ final class StageHomeController: ObservableObject, StageTab {
         if !rows.isEmpty, mode == .hero, !settings.showHeroSection { mode = .rows }
         if stageItem == nil || rowsChanged { followFocus(immediately: stageItem == nil) }
         publishTopShelf()  // Stage/TopShelf/StageTopShelf.swift
+    }
+
+    /// Rows that are the viewer's own: they keep every title.
+    private static let ownRows: Set<String> = [homeContinueWatchingRowId, homeOnDeckRowId, homeWatchlistRowId, homeUpcomingRowId, "plex-watchlist", "trakt-watchlist", "trakt-history"]
+    /// Rows of titles that are still to come.
+    private static let comingRows: Set<String> = ["np-coming-soon", "np-anticipated", "tmdb-upcoming"]
+
+    /// Without what isn't out yet, when Settings > Content > Hide Unreleased Titles is on.
+    private func released(_ rows: [Row]) -> [Row] {
+        guard settings.hideUnreleasedContent else { return rows }
+        return rows.compactMap { row in
+            if Self.ownRows.contains(row.id) { return row }
+            if Self.comingRows.contains(row.id) { return nil }
+            let items = row.items.filter { !TitleReleases.isUnreleased(id: $0.id, year: $0.year) }
+            if items.count == row.items.count { return row }
+            return items.isEmpty ? nil : row.with(items: items)
+        }
     }
 
     /// The focused row while a refresh has it out of the list (replaceRows).
@@ -521,6 +543,7 @@ enum StageDemo {
             for (index, entry) in response.results.prefix(14).enumerated() {
                 group.addTask {
                     let type = entry.media_type ?? (media == "tv" ? "tv" : "movie")
+                    TitleReleases.note(type, entry.id, entry.release_date ?? entry.first_air_date)
                     guard type == "movie" || type == "tv", let backdrop = entry.backdrop_path, let poster = entry.poster_path else { return (index, nil) }
                     let logo = await logo(mediaType: type, id: entry.id)
                     let item = MediaItem(

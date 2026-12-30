@@ -411,7 +411,11 @@ struct StageTextEntryView: View {
                 }
             }
         }
-        .onAppear { fieldFocused = true }
+        .onAppear {
+            // tvOS has no way to turn its keyboard's microphone off; this tells it not to expect speech.
+            UITextInputContext.current().isDictationInputExpected = StageDictation.isOffered && !request.secure
+            fieldFocused = true
+        }
     }
 
     private func save() {

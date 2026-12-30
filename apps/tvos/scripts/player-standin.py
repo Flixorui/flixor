@@ -19,7 +19,8 @@ On one port (default 8801):
     - "Dead link": answers 404; "Mirror server" is the same file on another
       server (same binge group), where dead-link recovery should land
     - "Dies after 18 s": sends the first 12% of the file, then the connection
-      drops and the rest answers 503 (a source that dies mid-playback)
+      drops and the rest answers 503 (a source that dies mid-playback);
+      /dropping/<file> is the same with every later connection cut instead
     - "Faces (X-Ray)": only when DIR/faces.mkv exists (a clip of portraits made
       locally, for testing X-Ray; the script does not make it)
     Episode requests (tt…:S:E) answer for any episode, named S01E01, S01E02…
@@ -196,9 +197,11 @@ def serve(directory, title, year):
                 headers["Content-Range"] = f"bytes {start}-{end}/{size}"
             self.send(206 if ranged else 200, body, ctype, headers)
 
-        def send_dying(self, path):
+        def send_dying(self, path, drops=False):
             """Serves the first 12% of the file, then drops the connection; later
-            requests for the rest answer 503 (a stream that dies mid-playback)."""
+            requests for the rest answer 503 (a stream that dies mid-playback),
+            or with `drops` are accepted and cut at once (a connection lost,
+            with about 18 s of the title already sent)."""
             size = os.path.getsize(path)
             cutoff = int(size * 0.12)
             start = 0
@@ -209,7 +212,7 @@ def serve(directory, title, year):
             if start >= size * 0.9:
                 # The container index at the end of the file still answers.
                 return self.send_file(path, "video/x-matroska")
-            if start >= cutoff:
+            if start >= cutoff and not drops:
                 return self.send(503, b"gone", "text/plain")
             self.send_response(206 if m else 200)
             self.send_header("Content-Type", "video/x-matroska")
@@ -230,7 +233,8 @@ def serve(directory, title, year):
                         self.wfile.write(chunk)
                         self.wfile.flush()
                         left -= len(chunk)
-                        time.sleep(0.4)
+                        if not drops:
+                            time.sleep(0.4)
                 except (BrokenPipeError, ConnectionResetError):
                     pass
             self.close_connection = True
@@ -240,8 +244,8 @@ def serve(directory, title, year):
 
         def do_GET(self):
             parts = urllib.parse.unquote(urllib.parse.urlparse(self.path).path).strip("/").split("/")
-            if parts[0] == "dying" and len(parts) == 2:
-                return self.send_dying(os.path.join(directory, os.path.basename(parts[1])))
+            if parts[0] in ("dying", "dropping") and len(parts) == 2:
+                return self.send_dying(os.path.join(directory, os.path.basename(parts[1])), drops=parts[0] == "dropping")
             if parts[0] in ("media", "gated", "mirror") and len(parts) == 2:
                 if parts[0] == "mirror":
                     print(f"{self.command} /mirror/{parts[1]}", flush=True)

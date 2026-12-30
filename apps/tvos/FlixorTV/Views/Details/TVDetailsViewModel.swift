@@ -543,6 +543,13 @@ class TVDetailsViewModel: ObservableObject {
         }
     }
 
+    /// Whose title and summary a library title shows (Settings > Details > Prefer TMDB Metadata).
+    /// Titles in another language can only come from TMDB, so asking for one is asking for its text.
+    private var usesTMDBText: Bool {
+        profileSettings.preferExternalMetadata
+            || (profileSettings.tmdbLocalizedMetadata && !profileSettings.tmdbLanguage.lowercased().hasPrefix("en"))
+    }
+
     private func fetchTMDBDetails(media: String, id: String, skipPlexMapping: Bool = false) async throws {
         let shouldEnrich = profileSettings.tmdbEnrichMetadata
         // Details
@@ -575,8 +582,9 @@ class TVDetailsViewModel: ObservableObject {
         struct TProductionCompany: Codable { let id: Int?; let name: String?; let logo_path: String? }
         struct TCreator: Codable { let name: String? }
         let d: TDetails = try await api.get("/api/tmdb/\(media)/\(id)")
-        self.title = d.title ?? d.name ?? self.title
-        self.overview = d.overview ?? self.overview
+        // `skipPlexMapping`: the title was opened from the library, so Plex's own text is here already.
+        if !skipPlexMapping || usesTMDBText || self.title.isEmpty { self.title = d.title ?? d.name ?? self.title }
+        if !skipPlexMapping || usesTMDBText || self.overview.isEmpty, let text = d.overview, !text.isEmpty { self.overview = text }
         // Store raw TMDB URL for ultrablur API
         if let path = d.backdrop_path {
             self.rawBackdropURL = "https://image.tmdb.org/t/p/original\(path)"
@@ -625,7 +633,7 @@ class TVDetailsViewModel: ObservableObject {
             }
             let allCrew = cr.crew ?? []
             self.directors = allCrew
-                .filter { ($0.job?.lowercased() ?? "").contains("director") && ($0.department?.lowercased() ?? "") == "directing" }
+                .filter { ["director", "co-director"].contains($0.job?.lowercased()) }
                 .compactMap { $0.name }
                 .removingDuplicates()
             self.writers = allCrew
@@ -920,9 +928,10 @@ class TVDetailsViewModel: ObservableObject {
         if let matchYear = match.year {
             self.year = String(matchYear)
         }
-        if let summary = match.summary, !summary.isEmpty {
+        if !usesTMDBText || self.overview.isEmpty, let summary = match.summary, !summary.isEmpty {
             self.overview = summary
         }
+        if !usesTMDBText, match.type == "movie" || match.type == "show", let name = match.title, !name.isEmpty { self.title = name }
         // Prefer Plex cast roles
         if let roles = match.Role, !roles.isEmpty {
             self.cast = roles.prefix(12).map { r in
@@ -1003,17 +1012,17 @@ class TVDetailsViewModel: ObservableObject {
         struct EpisodeCrew: Codable { let job: String?; let name: String? }
         struct EpisodeGuest: Codable { let id: Int?; let name: String?; let character: String?; let profile_path: String? }
         let details: EpisodeDetails = try await api.get("/api/tmdb/tv/\(tvId)/season/\(season)/episode/\(episode)")
-        if let name = details.name, !name.isEmpty {
+        if usesTMDBText || (episodeTitle ?? "").isEmpty, let name = details.name, !name.isEmpty {
             title = name
             episodeTitle = name
         }
-        if let summary = details.overview, !summary.isEmpty {
+        if usesTMDBText || overview.isEmpty, let summary = details.overview, !summary.isEmpty {
             overview = summary
         }
         if let airDate = details.air_date, !airDate.isEmpty {
             self.airDate = airDate
         }
-        episodeDirector = details.crew?.first(where: { ($0.job ?? "").localizedCaseInsensitiveContains("director") })?.name
+        episodeDirector = details.crew?.first(where: { $0.job?.lowercased() == "director" })?.name
         episodeWriter = details.crew?.first(where: {
             let job = ($0.job ?? "").lowercased()
             return job.contains("writer") || job.contains("screenplay") || job.contains("story")
@@ -1493,10 +1502,10 @@ class TVDetailsViewModel: ObservableObject {
         let season: TMDBSeason = try await api.get("/api/tmdb/tv/\(tmdbId)/season/\(num)")
 
         // Use TMDB data if better
-        if let name = season.name, !name.isEmpty {
+        if usesTMDBText, let name = season.name, !name.isEmpty {
             title = title.replacingOccurrences(of: "Season \(num)", with: name)
         }
-        if let overview = season.overview, !overview.isEmpty {
+        if usesTMDBText || self.overview.isEmpty, let overview = season.overview, !overview.isEmpty {
             self.overview = overview
         }
         if let poster = season.poster_path {

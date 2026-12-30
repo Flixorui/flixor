@@ -101,6 +101,13 @@ final class StageAetherEngine: StagePlaybackEngine {
     private var rate: Float = 1
     private var lastShownCueID: Int?
     private var phaseBuffering = false
+    /// The connection dropped. The title plays on from what is already loaded, so by itself
+    /// this is not buffering: that starts when the clock stops.
+    private var sourceDropped = false
+    private var wantsPause = false
+    private var secondsStopped = 0
+    private var checkedTime = -1.0
+    private var clockStopped: Bool { secondsStopped >= (sourceDropped ? 1 : 2) }
     private var pictureStalled = false
     private var reportedBuffering = false
     private var framelessSeconds = 0
@@ -157,16 +164,11 @@ final class StageAetherEngine: StagePlaybackEngine {
             }
             .store(in: &cancellables)
         engine.$playbackPhase
-            .map { phase -> Bool in
-                switch phase {
-                case .rebuffering, .stalled: return true
-                default: return false
-                }
-            }
-            .removeDuplicates()
-            .sink { [weak self] buffering in
-                self?.phaseBuffering = buffering
-                self?.reportBuffering()
+            .sink { [weak self] phase in
+                guard let self else { return }
+                if case .rebuffering = phase { self.phaseBuffering = true } else { self.phaseBuffering = false }
+                if case .stalled = phase { self.sourceDropped = true } else { self.sourceDropped = false }
+                self.reportBuffering()
             }
             .store(in: &cancellables)
         Publishers.CombineLatest4(engine.$audioTracks, engine.$subtitleTracks, engine.$activeAudioTrackIndex, engine.$activeSubtitleTrackIndex)
@@ -210,7 +212,7 @@ final class StageAetherEngine: StagePlaybackEngine {
     }
 
     private func reportBuffering() {
-        let buffering = phaseBuffering || pictureStalled
+        let buffering = phaseBuffering || pictureStalled || clockStopped
         guard buffering != reportedBuffering else { return }
         reportedBuffering = buffering
         onEvent?(.buffering(buffering))
@@ -222,6 +224,7 @@ final class StageAetherEngine: StagePlaybackEngine {
     /// buffering, so the session's stall watchdog can move to another source.
     private func checkPictureFlow() {
         defer { checkDirectPlayStall() }
+        checkClock()
         guard let engine, didLoad, engine.state == .playing, engine.sourceVideoWidth > 0,
               let fps = engine.liveTelemetry?.observedFps else {
             framelessSeconds = 0
@@ -233,6 +236,19 @@ final class StageAetherEngine: StagePlaybackEngine {
         guard stalled != pictureStalled else { return }
         pictureStalled = stalled
         AppLogger.shared.info("[Player] AetherEngine picture \(stalled ? "stopped" : "flowing again")")
+        reportBuffering()
+    }
+
+    /// The clock standing still while the title should be playing is buffering, whatever the engine calls it.
+    private func checkClock() {
+        if let engine, didLoad, engine.state == .playing || (sourceDropped && !wantsPause) {
+            let time = engine.clock.currentTime
+            secondsStopped = abs(time - checkedTime) < 0.1 ? secondsStopped + 1 : 0
+            checkedTime = time
+        } else {
+            secondsStopped = 0
+            checkedTime = -1
+        }
         reportBuffering()
     }
 
@@ -337,6 +353,10 @@ final class StageAetherEngine: StagePlaybackEngine {
         framelessSeconds = 0
         directStallSeconds = 0
         pictureStalled = false
+        sourceDropped = false
+        wantsPause = false
+        secondsStopped = 0
+        checkedTime = -1
         externalTrackIDs = []
         lastShownCueID = nil
         subtitles.reset()
@@ -639,7 +659,7 @@ final class StageAetherEngine: StagePlaybackEngine {
             directStallSeconds = 0
             return
         }
-        directStallSeconds = (pictureStalled || phaseBuffering) ? directStallSeconds + 1 : 0
+        directStallSeconds = (pictureStalled || phaseBuffering || clockStopped) ? directStallSeconds + 1 : 0
         guard directStallSeconds >= 10 else { return }
         print("[Player] aether: direct play stalled for 10 s, falling back to Plex's stream")
         forceStream = true
@@ -675,8 +695,15 @@ final class StageAetherEngine: StagePlaybackEngine {
 
     // MARK: Transport
 
-    func play() { engine?.play() }
-    func pause() { engine?.pause() }
+    func play() {
+        wantsPause = false
+        engine?.play()
+    }
+
+    func pause() {
+        wantsPause = true
+        engine?.pause()
+    }
 
     func seek(to seconds: Double) {
         guard let engine else { return }

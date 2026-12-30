@@ -252,7 +252,7 @@ struct StageAskView: View {
         let focused = controller.isFocused(.composer)
         let sending = model.isSending
         return HStack(spacing: 14) {
-            Image(systemName: sending ? "stop.fill" : "mic.fill").font(.stage(26, .semibold))
+            Image(systemName: sending ? "stop.fill" : StageDictation.isOffered ? "mic.fill" : "keyboard").font(.stage(26, .semibold))
             if sending {
                 Text("Stop").font(.stage(24, .semibold))
                 Spacer()
@@ -262,7 +262,7 @@ struct StageAskView: View {
                     Text(model.messages.isEmpty ? "Ask about movies, shows, your library…" : "Ask a follow-up…")
                         .font(.stage(23, .medium))
                         .lineLimit(1)
-                    Text("Select to type, or hold the mic to dictate").font(.stage(17, .medium)).opacity(0.7).lineLimit(1)
+                    Text(StageDictation.isOffered ? "Select to type, or hold the mic to dictate" : "Select to type").font(.stage(17, .medium)).opacity(0.7).lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }

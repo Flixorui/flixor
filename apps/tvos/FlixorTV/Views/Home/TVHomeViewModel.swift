@@ -744,6 +744,7 @@ final class TVHomeViewModel: ObservableObject {
             await withTaskGroup(of: MediaItem?.self) { group in
                 for result in response.results.prefix(12) {
                     group.addTask {
+                        TitleReleases.note("tv", result.id, result.first_air_date)
                         let logo = try? await self.fetchTMDBLogo(mediaType: "tv", id: result.id)
                         return MediaItem(
                             id: "tmdb:tv:\(result.id)",
@@ -774,6 +775,7 @@ final class TVHomeViewModel: ObservableObject {
             await withTaskGroup(of: MediaItem?.self) { group in
                 for result in response.results.prefix(12) {
                     group.addTask {
+                        TitleReleases.note("movie", result.id, result.release_date)
                         let logo = try? await self.fetchTMDBLogo(mediaType: "movie", id: result.id)
                         return MediaItem(
                             id: "tmdb:movie:\(result.id)",
@@ -1517,9 +1519,10 @@ final class TVHomeViewModel: ObservableObject {
     }
 
     private func fetchTMDBBackdrop(mediaType: String, id: Int) async throws -> String? {
-        struct TMDBTitle: Codable { let backdrop_path: String? }
+        struct TMDBTitle: Codable { let backdrop_path: String?; let release_date: String?; let first_air_date: String? }
         let path = "/api/tmdb/\(mediaType)/\(id)"
         let detail: TMDBTitle = try await APIClient.shared.get(path)
+        TitleReleases.note(mediaType, id, detail.release_date ?? detail.first_air_date)
         if let p = detail.backdrop_path {
             return ImageService.shared.tmdbImageURL(path: p, size: .original)?.absoluteString
         }

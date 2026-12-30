@@ -69,6 +69,10 @@ final class StageSearchController: ObservableObject, StageTab {
     @Published private(set) var rows: [Row] = []
     private var cancellables: Set<AnyCancellable> = []
     private var hasLoaded = false
+    private var isActive = false
+    private let settings = TVProfileSettings.shared
+    /// The remote's microphone is offered (Settings > Content > Dictation).
+    var offersDictation: Bool { settings.voiceInputEnabled }
 
     init(viewModel: TVSearchViewModel) {
         self.viewModel = viewModel
@@ -88,6 +92,15 @@ final class StageSearchController: ObservableObject, StageTab {
             .sink { [weak self] in
                 self?.rebuild()
                 self?.objectWillChange.send()
+            }
+            .store(in: &cancellables)
+        settings.objectWillChange
+            .debounce(for: .milliseconds(60), scheduler: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.loadSuggestions()
+                self.rebuild()
+                self.objectWillChange.send()
             }
             .store(in: &cancellables)
         rebuild()
@@ -110,13 +123,15 @@ final class StageSearchController: ObservableObject, StageTab {
             if let error = viewModel.searchErrorMessage { return ("Search unavailable", error) }
             return ("No results for \u{201C}\(viewModel.query)\u{201D}", "Try searching for something else")
         }
-        if let error = viewModel.discoveryErrorMessage { return ("Search Your Library", error) }
+        if settings.showSearchDiscoverContent, let error = viewModel.discoveryErrorMessage { return ("Search Your Library", error) }
         return ("Search Your Library", "Type to search for movies and TV shows in your Plex library")
     }
 
     private func rebuild() {
         var built: [Row] = []
-        func add(_ id: String, _ title: String, _ items: [TVSearchViewModel.SearchResult], landscape: Bool = false) {
+        let hidesUnreleased = settings.hideUnreleasedContent
+        func add(_ id: String, _ title: String, _ all: [TVSearchViewModel.SearchResult], landscape: Bool = false) {
+            let items = hidesUnreleased ? all.filter { !TitleReleases.isUnreleased(id: $0.id, year: $0.year.flatMap(Int.init)) } : all
             if !items.isEmpty { built.append(Row(id: id, title: title, items: items, landscape: landscape)) }
         }
         if described.isActive {
@@ -127,7 +142,7 @@ final class StageSearchController: ObservableObject, StageTab {
             add("movies", viewModel.plexResults.isEmpty && addons.results.isEmpty ? "Top Results" : "Movies", viewModel.tmdbMovies)
             add("shows", "TV Shows", viewModel.tmdbShows)
             for genre in viewModel.genreRows { add("genre-\(genre.id)", genre.title, genre.items) }
-        } else {
+        } else if settings.showSearchDiscoverContent {
             // The Mac's order: Trending (landscape) first, then Popular (posters).
             add("trending", "Trending This Week", viewModel.trendingItems, landscape: true)
             add("popular", "Popular Movies & TV", viewModel.popularItems)
@@ -170,7 +185,13 @@ final class StageSearchController: ObservableObject, StageTab {
     func setHasFocus(_ focused: Bool) { hasFocus = focused }
 
     func activate() {
-        guard !hasLoaded else { return }
+        isActive = true
+        loadSuggestions()
+    }
+
+    /// Trending and popular titles, for the page before anything is typed.
+    private func loadSuggestions() {
+        guard isActive, !hasLoaded, settings.showSearchDiscoverContent else { return }
         hasLoaded = true
         Task { await viewModel.loadInitialContent() }
     }
@@ -344,9 +365,11 @@ struct StageSearchView: View {
             Spacer(minLength: 20)
             // One line, centred with the text: the hint the system search field gives.
             HStack(alignment: .center, spacing: 10) {
-                Text("Select to type, or hold").font(.stage(22, .medium))
-                Image(systemName: "mic.fill").font(.stage(20, .semibold))
-                Text("to dictate").font(.stage(22, .medium))
+                Text(controller.offersDictation ? "Select to type, or hold" : "Select to type").font(.stage(22, .medium))
+                if controller.offersDictation {
+                    Image(systemName: "mic.fill").font(.stage(20, .semibold))
+                    Text("to dictate").font(.stage(22, .medium))
+                }
             }
             .foregroundStyle(dim)
             .fixedSize()

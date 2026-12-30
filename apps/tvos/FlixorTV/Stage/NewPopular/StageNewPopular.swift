@@ -130,7 +130,8 @@ final class StageNewPopularModel: ObservableObject {
     // MARK: Mapping
 
     private static func item(_ entry: TMDBMediaItem, mediaType: String) -> MediaItem {
-        MediaItem(
+        TitleReleases.note(mediaType, entry.id, entry.release_date ?? entry.first_air_date)
+        return MediaItem(
             id: "tmdb:\(mediaType):\(entry.id)",
             title: entry.title ?? entry.name ?? "Unknown",
             type: mediaType == "tv" ? "show" : "movie",
@@ -160,8 +161,10 @@ final class StageNewPopularModel: ObservableObject {
                     var rating: Double?
                     if mediaType == "movie", let details = try? await api.getTMDBMovieDetails(id: String(reference.id)) {
                         (poster, backdrop, overview, rating) = (details.posterPath, details.backdropPath, details.overview, details.voteAverage)
+                        TitleReleases.note(mediaType, reference.id, details.releaseDate)
                     } else if mediaType == "tv", let details = try? await api.getTMDBTVDetails(id: String(reference.id)) {
                         (poster, backdrop, overview, rating) = (details.posterPath, details.backdropPath, details.overview, details.voteAverage)
+                        TitleReleases.note(mediaType, reference.id, details.firstAirDate)
                     }
                     let item = MediaItem(
                         id: "tmdb:\(mediaType):\(reference.id)",

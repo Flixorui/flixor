@@ -108,6 +108,24 @@ final class PlayerFocusTests: XCTestCase {
         waitFor("the error card", timeout: 40) { self.place.hasPrefix("player.error.") }
     }
 
+    /// The connection drops soon after the start, with 18 s of the title already here: it plays
+    /// those without a spinner, and the spinner comes when they run out.
+    func testADroppedConnectionShowsNoSpinnerWhileThePicturePlays() throws {
+        try XCTSkipUnless(standinIsRunning, "Start apps/tvos/scripts/player-standin.py serve first")
+        app.launchArguments = ["-playerBackend", "aether", "-stagePlayerURL", "\(base)/dropping/multi.mkv"]
+        app.launch()
+        XCTAssertTrue(surface.waitForExistence(timeout: 30), "The new shell did not appear")
+        waitFor("playback", timeout: 40) { self.value.contains("state=playing") }
+        let started = Date()
+        while Date().timeIntervalSince(started) < 11 {
+            XCTAssertFalse(value.contains(" buffering"), "Spinner after \(Date().timeIntervalSince(started)) s: \(value)")
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        waitFor("the spinner or another try once the title has run dry", timeout: 40) {
+            self.value.contains(" buffering") || self.value.contains("recovery=1") || self.place.hasPrefix("player.error")
+        }
+    }
+
     func testOptionsAspectStatsAndSyncByLine() throws {
         try openPlayer(["-stagePlayerURL", "\(base)/media/multi.mkv", "-stagePlayerSubtitle", "\(base)/subs/files/addon-en.srt"])
         if place != "player.hidden" { press(.menu) }

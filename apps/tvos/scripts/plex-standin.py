@@ -104,6 +104,8 @@ Control paths, per server, no token, not logged:
                       control paths and /identity; refuse answers 401 wherever a
                       token is checked; down answers 503 to every non-control
                       path, /identity included. GET /_control shows them.
+  POST /_guids        JSON {ratingKey: ["tmdb://603"]}: other external ids for a title, so that
+                      the app finds a real film behind it
   POST /_reset        fixture state and controls back to the start
 
 Tokens are never printed or logged by the servers. Nothing leaves this Mac.
@@ -239,6 +241,7 @@ class StandIn:
                           for key, (offset, count, seen) in self.start.items()}
             self.hidden = set()
             self.controls = {"delay": 0, "refuse": False, "down": False}
+            self.renamed = {}
 
     # Watch state
 
@@ -423,7 +426,7 @@ class StandIn:
         if item["collections"]:
             out["Collection"] = [{"tag": title} for title in item["collections"]]
         if (detail or guids) and item["guids"]:
-            out["Guid"] = [{"id": guid} for guid in item["guids"]]
+            out["Guid"] = [{"id": guid} for guid in self.renamed.get(item["ratingKey"], item["guids"])]
         if detail and kind in ("movie", "show"):
             out["Rating"] = [{"image": "imdb://image.rating", "value": 7.4, "type": "audience"}]
             out["Role"] = [{"tag": "Stand-in Actor"}, {"tag": "Another Stand-in"}]
@@ -574,6 +577,9 @@ def handler_for(server):
                     return self.json({"cleared": count})
                 if (method, route) == ("GET", "/_control"):
                     return self.json(server.controls)
+                if (method, route) == ("POST", "/_guids"):
+                    server.renamed.update(json.loads(body or b"{}"))
+                    return self.json(server.renamed)
                 if (method, route) == ("POST", "/_reset"):
                     server.reset()
                     return self.json({"reset": True, "controls": server.controls})
