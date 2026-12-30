@@ -41,10 +41,17 @@ class PlayerViewModel: ObservableObject {
     @Published var isFullScreen = false
     @Published var playbackSpeed: Float = 1.0
 
+    /// The picture is held up by the network (not the first load).
+    @Published var isBuffering = false
+    /// This title could be played with MPV instead (see PlayerViewModel+EngineSwitch.swift).
+    @Published var offersMPV = false
+    /// A line over the picture for a few seconds.
+    @Published var notice: String?
+    var noticeTask: Task<Void, Never>?
+
     // Stream info
     @Published var streamURL: URL?
     @Published var selectedQuality: PlaybackQuality = .original
-    @Published var isTranscoding: Bool = false  // True when using transcoding (non-original quality)
 
     // Source media info
     @Published var sourceWidth: Int? = nil
@@ -64,6 +71,11 @@ class PlayerViewModel: ObservableObject {
     @Published var currentSubtitleTrackId: Int? = nil
     @Published var selectedExternalSubtitleId: String? = nil
     @Published var currentStremioSourceId: String? = nil
+    /// The subtitle file on its way, and the last one that didn't arrive (its id, or a Plex track's).
+    @Published var loadingSubtitleId: String?
+    @Published var failedSubtitleId: String?
+    var externalSubtitleTitle: String?
+    var externalSubtitleLanguage: String?
 
     // Subtitle preference (persisted)
     var subtitlesEnabled: Bool {
@@ -111,14 +123,13 @@ class PlayerViewModel: ObservableObject {
     @Published var nextEpisode: EpisodeMetadata? = nil {
         didSet { invalidateNextEpisodeTrigger() }
     }
+    @Published var previousEpisode: EpisodeMetadata?
     @Published var seasonEpisodes: [EpisodeMetadata] = []
     @Published var nextEpisodeCountdown: Int? = nil
     var nextEpisodeCountdownTimer: Timer?
     /// The user cancelled the countdown. It stays off until they seek back before
     /// the trigger point or a new title loads.
     var nextEpisodeCountdownDismissed = false
-    /// One-shot: this player has already navigated to another Plex episode.
-    var didNavigateToEpisode = false
     /// Cached countdown trigger point, rebuilt when markers, chapters or duration change.
     var nextEpisodeTrigger: NextEpisodeTriggerPoint?
     /// Playback position of the last countdown check (checked about once a second).
@@ -188,7 +199,9 @@ class PlayerViewModel: ObservableObject {
     var isLeavingPlayer = false
 
     // Playback metadata
-    private(set) var item: MediaItem
+    @Published var item: MediaItem
+    /// This title plays with another player than the one chosen in Settings.
+    var engineOverride: PlayerBackend?
     @Published var playbackEngine: PlaybackEngine?
     @Published var thumbnailGenerator: MPVThumbnailGenerator?
     /// X-Ray (who's in each scene) for the playing title; nil when off or unavailable.
@@ -196,7 +209,7 @@ class PlayerViewModel: ObservableObject {
     var xrayIdentityTask: Task<Void, Never>?
     let api = APIClient.shared
 
-    private var offlineFilePath: String?
+    private(set) var offlineFilePath: String?
     var streamPlaybackItem: StreamPlaybackItem?
     var externalSubtitleTempFiles: [URL] = []
 
@@ -219,13 +232,33 @@ class PlayerViewModel: ObservableObject {
     // MPV error detection
     var fileStartTime: Date?
     var directPlayRetryCount: Int = 0
-    var maxDirectPlayRetries: Int = 2
 
-    // Session tracking for cleanup
-    var sessionId: String?
-    var plexBaseUrl: String?
-    var plexToken: String?
+    // Plex (see PlayerViewModel+PlexLoading.swift)
+    var plexSource: PlexPlaybackSource?
+    var plexFile: PlexTitleFile?
+    @Published var plexDelivery: PlexDelivery?
+    var plexSession: PlexStreamSession?
+    /// Set once the original file has failed: Plex streams this title.
+    var plexStreamReason: String?
+    /// The title whose markers and episodes are loaded.
+    var plexExtrasKey: String?
+    /// Copies of this title that failed.
+    var triedCopies: Set<String> = []
+    var isRecoveringPlex = false
+    var plexStallWatchdog: Task<Void, Never>?
+    /// The next file is being looked up; what the engine reports is still about the old one.
+    var isPreparingLoad = false
     var currentURLIsHLS: Bool = false
+    var isTranscoding: Bool { sourceKind == .plex && plexDelivery?.mode == .transcode }
+    // The server's track ids: in the stream it makes, and the text file shown over the picture.
+    var plexStreamAudio: Int?
+    var plexStreamSubtitle: Int?
+    var plexSubtitleFile: Int?
+    var plexSubtitleToAttach: PlexTitleFile.Track?
+
+    // Reopening a title (see PlayerViewModel+EngineSwitch.swift)
+    var carriedTracks: CarriedTracks?
+    var startsPaused = false
 
     // Trakt scrobbling
     let scrobbler = TraktScrobbler.shared
@@ -290,8 +323,10 @@ class PlayerViewModel: ObservableObject {
         #if FLIXOR_PLAYER_TEST
         PlayerTestHarness.viewModel = self
         #endif
+        if sourceKind == .plex { selectedQuality = UserDefaults.standard.plexDefaultQuality }
         setupPlayer()
         setupNowPlayingInfo()
+        if UserDefaults.standard.showsPlaybackStatsAtStart, !showPerformanceOverlay { togglePerformanceOverlay() }
     }
 
     /// Initialize for offline playback from a local file
@@ -353,36 +388,19 @@ class PlayerViewModel: ObservableObject {
         self.forcedResumeSeconds = TimeInterval(streamItem.resumePositionMs ?? 0) / 1000.0
     }
 
-    /// Setup player for offline file playback
-    private func setupOfflinePlayer(filePath: String) {
-        // Use MPV backend for offline playback (better file format support)
-        setupPlaybackEngine()
-
-        // Build file URL
-        let fileUrl = filePath.hasPrefix("file://") ? filePath : "file://\(filePath)"
-
-        print("[Player] Loading offline file: \(fileUrl)")
+    /// Plays the downloaded file.
+    func loadOfflineFile() {
+        guard let offlineFilePath else { return }
+        let address = offlineFilePath.hasPrefix("file://") ? offlineFilePath : "file://\(offlineFilePath)"
         isLoading = true
-
-        // Wait for MPV to initialize before loading (view must be in window first)
         Task { @MainActor in
-            guard let engine = self.playbackEngine else {
-                print("❌ [Player] MPV controller not available for offline playback")
-                self.error = String(localized: "The player isn’t ready")
-                return
-            }
-
             // The engine is ready once its view is in a window
-            guard await engine.waitUntilInitialized() else {
-                print("❌ [Player] MPV failed to initialize for offline playback (timeout)")
-                self.error = String(localized: "The player couldn’t start")
+            guard let engine = self.playbackEngine, await engine.waitUntilInitialized() else {
+                self.failPlayback(String(localized: "The player couldn’t start"))
                 return
             }
-
-            print("🎬 [Player] MPV initialized, loading offline file: \(fileUrl)")
-            engine.loadFile(fileUrl, headers: nil, startAt: startPosition)
-
-            // Start progress tracking
+            engine.loadFile(address, headers: nil, startAt: startPosition)
+            engine.play()
             self.startProgressTracking()
         }
     }
@@ -418,15 +436,13 @@ class PlayerViewModel: ObservableObject {
             switch sourceKind {
             case .plex:
                 await fetchServerResumeOffset()
-                print("🎬 [Player] Using MPV backend for Plex playback")
                 setupPlaybackEngine()
                 await loadStreamURL()
+                announceDelivery()
             case .offline:
-                guard let offlineFilePath else { return }
-                print("🎬 [Player] Using MPV backend for offline playback")
-                setupOfflinePlayer(filePath: offlineFilePath)
+                setupPlaybackEngine()
+                loadOfflineFile()
             case .stream:
-                print("🎬 [Player] Using MPV backend for direct stream playback")
                 setupPlaybackEngine()
                 if let streamPlaybackItem {
                     await loadExternalStream(streamPlaybackItem)
@@ -435,8 +451,11 @@ class PlayerViewModel: ObservableObject {
         }
     }
 
-    private func setupPlaybackEngine() {
-        let controller = UserDefaults.standard.playerBackend.makeEngine()
+    func setupPlaybackEngine() {
+        let controller = (engineOverride ?? UserDefaults.standard.playerBackend).makeEngine()
+        print("🎬 [Player] Playing with \(controller.backend.rawValue)")
+
+        let controllerName = controller.backend.rawValue
 
         // Setup property change callback
         // The controller calls back on the main thread (time-pos about 4 times a second).
@@ -447,6 +466,7 @@ class PlayerViewModel: ObservableObject {
                 case .position(let time):
                     guard let time else { return }
                     self.currentTime = time
+                    self.playbackClock.buffered = self.playbackEngine?.bufferedPosition
                     // Check for markers whenever time updates
                     self.updateCurrentMarker()
                     // Update next episode countdown
@@ -462,7 +482,9 @@ class PlayerViewModel: ObservableObject {
                     // Tracks the engine added or reselected (external subtitles, selection)
                     self.refreshTrackListsFromEngine()
                 case .buffering(let buffering):
+                    self.isBuffering = buffering
                     self.handleStreamBuffering(buffering)
+                    self.handlePlexBuffering(buffering)
                 case .volume(let volume):
                     self.volume = Float(volume / 100.0)
                 case .muted(let muted):
@@ -475,19 +497,26 @@ class PlayerViewModel: ObservableObject {
         controller.onEvent = { [weak self] event in
             Self.runOnMain { [weak self] in
                 guard let self = self else { return }
-                print("🎯 [Player] MPV event: \(event)")
+                print("🎯 [Player] \(controllerName) event: \(event)")
                 switch event {
                 case .fileStarted:
-                    print("📺 [Player] MPV file started")
+                    self.isBuffering = false
                     self.fileStartTime = Date()
                 case .fileLoaded:
-                    print("✅ [Player] MPV file loaded")
                     self.isLoading = false
                     self.applyInitialSeekIfNeeded()
                     // Load available tracks
                     self.loadTracks()
-                    // Re-apply audio/subtitle choices remembered for this title or show
-                    let remembered = self.applyRememberedTrackPreferences()
+                    // What was on before a reload, else the choices remembered for this title or show
+                    let remembered: (audio: Bool, subtitle: Bool)
+                    if let carried = self.applyCarriedTracks() {
+                        remembered = carried
+                    } else if self.sourceKind == .plex, self.currentURLIsHLS {
+                        self.attachChosenPlexSubtitle()
+                        remembered = (true, true)
+                    } else {
+                        remembered = self.applyRememberedTrackPreferences()
+                    }
                     // Load chapters
                     self.loadChapters()
                     // Apply subtitle styling from persisted settings
@@ -509,12 +538,15 @@ class PlayerViewModel: ObservableObject {
                         }
                     }
                     self.startXRayIfNeeded()
+                    self.refreshNowPlaying()
                 case .playbackRestart:
-                    print("▶️ [Player] MPV playback started")
                     self.streamLoadWatchdog?.cancel()
                     self.streamLoadWatchdog = nil
-                    self.isPlaying = true
+                    // mpv says this after every seek, paused or not.
+                    self.isPlaying = !self.startsPaused && self.playbackEngine?.isPaused != true
+                    self.startsPaused = false
                     self.isLoading = false
+                    self.refreshNowPlaying()
                     self.enableDisplaySleep()
                     // Start Trakt scrobbling
                     self.startTraktScrobble()
@@ -541,7 +573,6 @@ class PlayerViewModel: ObservableObject {
                         self.handlePlaybackFailure(early: false)
                         return
                     }
-                    print("✅ [Player] MPV playback finished")
                     self.directPlayRetryCount = 0  // Reset counter on successful playback
                     self.handlePlaybackEnd()
                 case .fileStopped:
@@ -558,7 +589,6 @@ class PlayerViewModel: ObservableObject {
         let generator = MPVThumbnailGenerator(playbackEngine: controller)
         self.thumbnailGenerator = generator
 
-        print("✅ [Player] MPV controller initialized with thumbnail support")
     }
 
     /// Runs `body` at once when called on the main thread (MPVPlayerController's
@@ -578,9 +608,8 @@ class PlayerViewModel: ObservableObject {
             return PlexThumbnailTitle(baseURL: server, token: "test", ratingKey: "1", mediaIndex: 0)
         }
         #endif
-        guard sourceKind == .plex, let plexBaseUrl, let plexToken else { return nil }
-        return PlexThumbnailTitle(baseURL: plexBaseUrl, token: plexToken,
-                                  ratingKey: item.id.replacingOccurrences(of: "plex:", with: ""), mediaIndex: item.mediaIndex ?? 0)
+        guard sourceKind == .plex, let plexSource else { return nil }
+        return PlexThumbnailTitle(baseURL: plexSource.baseURL, token: plexSource.token, ratingKey: plexSource.ratingKey, mediaIndex: plexSource.mediaIndex)
     }
 
     // MARK: - Stop Playback
@@ -598,6 +627,7 @@ class PlayerViewModel: ObservableObject {
         nextEpisodeCountdownTimer = nil
         nextEpisodeCountdown = nil
         cancelStreamWatchdogs()
+        plexStallWatchdog?.cancel()
         // Disable display sleep prevention
         disableDisplaySleep()
 
@@ -652,25 +682,15 @@ class PlayerViewModel: ObservableObject {
     }
 
     func retry() {
-        print("🔄 [Player] Retrying playback")
         guard hasStarted else { start(); return }
         error = nil
+        offersMPV = false
         isLoading = true
-        initialSeekApplied = false
-
-        Task {
-            switch sourceKind {
-            case .plex:
-                await loadStreamURL()
-            case .offline:
-                if let offlineFilePath {
-                    setupOfflinePlayer(filePath: offlineFilePath)
-                }
-            case .stream:
-                if let streamPlaybackItem {
-                    await loadExternalStream(streamPlaybackItem)
-                }
-            }
-        }
+        // A new try starts from the file itself, with every fallback available again.
+        plexStreamReason = nil
+        directPlayRetryCount = 0
+        triedCopies = []
+        carryTracks()
+        reload()
     }
 }

@@ -5,23 +5,44 @@
 
 import SwiftUI
 
+/// A source Flixor can't play itself: what it is, and Open in Browser when it's a web or YouTube link.
 struct StremioStreamRow: View {
     let stream: StremioPlayableStream
     let addonName: String
-    let onSelect: () -> Void
+    @State private var hovering = false
+
+    /// The page to open in the browser; http and https only.
+    static func link(of stream: StremioPlayableStream) -> URL? {
+        switch stream.sourceType {
+        case .externalUrl:
+            guard let url = stream.externalUrl.flatMap(URL.init(string:)), url.host != nil,
+                  ["http", "https"].contains(url.scheme?.lowercased()) else { return nil }
+            return url
+        case .ytId:
+            guard let id = stream.ytId, !id.isEmpty else { return nil }
+            var page = URLComponents(string: "https://www.youtube.com/watch")
+            page?.queryItems = [URLQueryItem(name: "v", value: id)]
+            return page?.url
+        default:
+            return nil
+        }
+    }
 
     private var rowTitle: String {
         stream.title ?? stream.name ?? stream.description ?? String(localized: "Unnamed Stream")
     }
 
     var body: some View {
-        Button(action: onSelect) {
+        let link = Self.link(of: stream)
+        Button {
+            if let link { NSWorkspace.shared.open(link) }
+        } label: {
             VStack(alignment: .leading, spacing: DS.Space.s10) {
                 HStack(alignment: .top, spacing: DS.Space.s12) {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(rowTitle)
                             .font(.flixor(.body, weight: .semibold))
-                            .foregroundStyle(stream.playable ? .white : .secondary)
+                            .foregroundStyle(link != nil ? .white : .secondary)
                             .multilineTextAlignment(.leading)
 
                         Text(addonName)
@@ -31,10 +52,10 @@ struct StremioStreamRow: View {
 
                     Spacer()
 
-                    if stream.playable {
-                        Image(systemName: "play.circle.fill")
-                            .font(.flixor(.title3))
-                            .foregroundStyle(.orange)
+                    if link != nil {
+                        Label("Open in Browser", systemImage: "arrow.up.right.square")
+                            .font(.flixor(.caption, weight: .semibold))
+                            .foregroundStyle(hovering ? .white : .secondary)
                     }
                 }
 
@@ -57,7 +78,7 @@ struct StremioStreamRow: View {
                     }
                 }
 
-                if let disabledReason = stream.disabledReason, !stream.playable {
+                if link == nil, let disabledReason = stream.disabledReason {
                     Text(disabledReason)
                         .font(.flixor(.caption))
                         .foregroundStyle(.orange)
@@ -66,15 +87,18 @@ struct StremioStreamRow: View {
             .padding(DS.Space.s14)
             .background(
                 RoundedRectangle(cornerRadius: DS.Radius.r14, style: .continuous)
-                    .fill(Color.white.opacity(stream.playable ? 0.05 : 0.03))
+                    .fill(Color.white.opacity(link == nil ? 0.03 : hovering ? 0.08 : 0.05))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: DS.Radius.r14, style: .continuous)
-                    .stroke(stream.playable ? Color.white.opacity(0.08) : Color.orange.opacity(0.14), lineWidth: 1)
+                    .stroke(link != nil ? Color.white.opacity(0.08) : Color.orange.opacity(0.14), lineWidth: 1)
             )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!stream.playable)
+        .disabled(link == nil)
+        .onHover { hovering = $0 }
+        .help(link?.host.map { String(localized: "Open \($0) in your browser") } ?? "")
     }
 
     private func badge(_ title: String, color: Color, background: Color? = nil) -> some View {

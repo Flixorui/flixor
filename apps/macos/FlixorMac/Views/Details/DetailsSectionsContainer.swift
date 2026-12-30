@@ -15,6 +15,7 @@ struct DetailsSectionsContainer: View {
     let layout: DetailsLayoutMetrics
     @Binding var activeTab: String
     let onPlayEpisode: (DetailsViewModel.Episode) -> Void
+    let onChooseEpisodeCopy: (DetailsViewModel.Episode) -> Void
     let onStremioEpisode: (DetailsViewModel.Episode) -> Void
     let onPersonTap: (CastCrewCard.Person) -> Void
     let onBrowse: (BrowseContext) -> Void
@@ -141,6 +142,7 @@ struct DetailsSectionsContainer: View {
                 layout: layout,
                 episodeState: episodeState,
                 onPlayEpisode: onPlayEpisode,
+                onChooseEpisodeCopy: onChooseEpisodeCopy,
                 onStremioEpisode: onStremioEpisode
             )
         case .suggested:

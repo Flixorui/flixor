@@ -64,6 +64,8 @@ final class LiveTVStore: ObservableObject {
     }
     @Published private(set) var isActive = false
     @Published var screen: LiveTVScreen = .channels
+    /// A channel to scroll to in the grid or the guide ("Show in Guide"); that view clears it.
+    @Published var revealed: LiveChannel?
     /// The channel on screen in the player, or nil when browsing.
     @Published var playing: LiveChannel?
 
@@ -73,7 +75,7 @@ final class LiveTVStore: ObservableObject {
     #if FLIXOR_PLAYER_TEST
     /// In memory only.
     func showForTest(_ channel: LiveChannel) { playing = channel }
-    func useTestAccount(_ account: LiveTVAccount) { self.account = account }
+    func useTestAccount(_ account: LiveTVAccount) { self.account = account; guideServer = nil }
     #endif
     @Published private(set) var guideServer: LiveTVGuideServer?
 
@@ -210,6 +212,11 @@ final class LiveTVStore: ObservableObject {
         return base.appendingPathComponent("Flixor/LiveTV", isDirectory: true)
     }
     nonisolated static var rulesURL: URL { supportDirectory.appendingPathComponent("curated-lineup.json") }
+    /// The exported lineup, or the copy release.sh puts in the personal edition when this Mac has none.
+    nonisolated static var rulesData: Data? {
+        (try? Data(contentsOf: rulesURL))
+            ?? Bundle.main.url(forResource: "curated-lineup", withExtension: "json").flatMap { try? Data(contentsOf: $0) }
+    }
 
     private var isCatalogStale: Bool {
         guard let at = catalogUpdatedAt else { return true }
@@ -276,7 +283,7 @@ final class LiveTVStore: ObservableObject {
     private nonisolated static func buildLineup(account: LiveTVAccount, force: Bool) async -> Result<BuiltLineup, CatalogError> {
         await Task.detached(priority: .userInitiated) { () -> Result<BuiltLineup, CatalogError> in
             let fm = FileManager.default
-            guard let rulesData = try? Data(contentsOf: rulesURL) else { return .failure(.rulesMissing) }
+            guard let rulesData else { return .failure(.rulesMissing) }
             guard let rules = try? JSONDecoder().decode(CuratedLineupRules.self, from: rulesData) else {
                 return .failure(.other("The curated lineup file could not be read. Export it again from xtream-web."))
             }
@@ -439,7 +446,7 @@ final class LiveTVStore: ObservableObject {
         guideRefresh = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                self.requestGuide(for: Array(self.visibleGuideIds))
+                self.requestGuide(for: Array(self.visibleGuideIds) + [self.playing?.id].compactMap { $0 })
             }
         }
     }

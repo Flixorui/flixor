@@ -22,16 +22,19 @@ struct FlixorMacApp: App {
 
         // Configure FlixorCore
         let clientId = getOrCreateClientId()
+        let tmdb = TMDBConfiguration.current
+        TMDBConfiguration.applied = tmdb
 
         FlixorCore.shared.configure(
             clientId: clientId,
-            tmdbApiKey: APIKeys.tmdbApiKey,
+            tmdbApiKey: tmdb.apiKey,
             traktClientId: APIKeys.traktClientId,
             traktClientSecret: APIKeys.traktClientSecret,
             productName: "Flixor",
             productVersion: Bundle.main.appVersion,
             platform: "macOS",
-            deviceName: Host.current().localizedName ?? "Flixor Mac"
+            deviceName: Host.current().localizedName ?? "Flixor Mac",
+            language: tmdb.language
         )
 
         #if FLIXOR_PLAYER_TEST
@@ -52,6 +55,12 @@ struct FlixorMacApp: App {
                 .task {
                     // Initialize FlixorCore (restore sessions)
                     _ = await FlixorCore.shared.initialize()
+                }
+                // Settings > TMDB, and a profile switch, apply without a restart.
+                .onReceive(ProfileSettings.shared.$tmdbLanguage
+                    .combineLatest(ProfileSettings.shared.$tmdbLocalizedMetadata)
+                    .receive(on: DispatchQueue.main)) { _ in
+                    Task { await TMDBConfiguration.apply() }
                 }
         }
         .windowStyle(.hiddenTitleBar)
@@ -102,6 +111,38 @@ enum APIKeys {
     }
 }
 
+// MARK: - TMDB
+/// The API key and language every TMDB request uses, from Settings > TMDB.
+struct TMDBConfiguration: Equatable {
+    let apiKey: String
+    let language: String
+
+    static var current: TMDBConfiguration {
+        let defaults = UserDefaults.standard
+        let ownKey = defaults.tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let language = defaults.tmdbLanguage
+        return TMDBConfiguration(
+            apiKey: ownKey.isEmpty ? APIKeys.tmdbApiKey : ownKey,
+            language: !defaults.tmdbLocalizedMetadata || language.isEmpty ? "en-US" : language.contains("-") ? language : "\(language)-US"
+        )
+    }
+
+    /// What FlixorCore uses now.
+    @MainActor static var applied = current
+
+    /// Brings FlixorCore up to date with Settings. Does nothing when neither value changed.
+    @MainActor static func apply() async {
+        let wanted = current
+        guard wanted != applied else { return }
+        let changesLanguage = wanted.language != applied.language
+        applied = wanted
+        await FlixorCore.shared.updateTMDBLanguage(wanted.language, apiKey: wanted.apiKey)
+        guard changesLanguage else { return }
+        await TrailerService.shared.clearCache()
+        NotificationCenter.default.post(name: .tmdbLanguageDidChange, object: nil)
+    }
+}
+
 // MARK: - Bundled defaults (friends-and-family edition)
 /// Settings baked into the friends-and-family edition from Config/Friends.xcconfig
 /// (gitignored, never committed). Empty in the public and personal editions.
@@ -137,6 +178,10 @@ enum BundledDefaults {
 extension Bundle {
     var appVersion: String {
         infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+    }
+
+    var appBuild: String {
+        infoDictionary?["CFBundleVersion"] as? String ?? "–"
     }
 }
 
@@ -236,4 +281,7 @@ extension Notification.Name {
     static let skipForward = Notification.Name("skipForward")
     static let skipBackward = Notification.Name("skipBackward")
     static let togglePictureInPicture = Notification.Name("togglePictureInPicture")
+    /// TMDB now answers in another language: titles already on screen are in the old one.
+    static let openAskFlixor = Notification.Name("openAskFlixor")
+    static let tmdbLanguageDidChange = Notification.Name("tmdbLanguageDidChange")
 }

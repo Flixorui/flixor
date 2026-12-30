@@ -5,6 +5,7 @@
 //  ViewModel for New & Popular screen
 //
 
+import FlixorKit
 import Foundation
 import SwiftUI
 
@@ -72,7 +73,10 @@ class NewPopularViewModel: ObservableObject {
     @Published var trendingShows: [DisplayMediaItem] = []
     @Published var recentlyAdded: [DisplayMediaItem] = []
     @Published var popularPlex: [DisplayMediaItem] = []
-    @Published var top10: [DisplayMediaItem] = []
+    @Published private(set) var topMovies: [MediaItem] = []
+    @Published private(set) var topShows: [MediaItem] = []
+    /// The streaming services' charts and "New on" rows chosen in Settings (Top 10 Lists).
+    @Published private(set) var serviceCharts: [LibrarySection] = []
     @Published var upcoming: [DisplayMediaItem] = []
     @Published var anticipated: [DisplayMediaItem] = []
 
@@ -130,7 +134,8 @@ class NewPopularViewModel: ObservableObject {
                 trendingMovies = []
                 trendingShows = []
             case .top10:
-                top10 = []
+                topMovies = []
+                topShows = []
             case .comingSoon, .worthWait:
                 break
             }
@@ -282,7 +287,50 @@ class NewPopularViewModel: ObservableObject {
         return posters
     }
 
+    /// The Top 10 tab's rows for the chosen type.
+    var top10Sections: [LibrarySection] {
+        func chart(_ id: String, _ title: String, _ items: [MediaItem]) -> [LibrarySection] {
+            items.isEmpty ? [] : [LibrarySection(id: id, title: title, items: items, totalCount: items.count, libraryKey: nil)]
+        }
+        var sections: [LibrarySection] = []
+        if contentType != .shows { sections += chart("np-top-movies", String(localized: "Top 10 Movies \(period.localizedRawValue)"), topMovies) }
+        if contentType != .movies { sections += chart("np-top-shows", String(localized: "Top 10 TV Shows \(period.localizedRawValue)"), topShows) }
+        for section in serviceCharts {
+            let items = section.items.filter { contentType == .all || ($0.type == "show") == (contentType == .shows) }
+            sections += chart(section.id, section.title, items)
+        }
+        return sections
+    }
+
+    /// The charts saved on this Mac, without any network.
+    func showSavedServiceCharts() {
+        let store = StreamingAvailabilityStore.shared
+        serviceCharts = store.isActive ? store.cachedSections() : []
+    }
+
+    /// Lists that are due are fetched; the store keeps to its call budget.
+    private func loadServiceCharts() async {
+        showSavedServiceCharts()
+        guard StreamingAvailabilityStore.shared.isActive else { return }
+        serviceCharts = await StreamingAvailabilityStore.shared.sections()
+    }
+
+    private static func chartItem(id: String, title: String, type: String, poster: URL?, year: Int?) -> MediaItem {
+        MediaItem(id: id, title: title, type: type, thumb: poster?.absoluteString, art: nil, year: year, rating: nil, duration: nil,
+                  viewOffset: nil, summary: nil, grandparentTitle: nil, grandparentThumb: nil, grandparentArt: nil,
+                  grandparentRatingKey: nil, parentIndex: nil, index: nil, parentRatingKey: nil, parentTitle: nil,
+                  leafCount: nil, viewedLeafCount: nil)
+    }
+
+    /// Every tab again, after the language of titles changed.
+    func reloadAll() async {
+        loadedAt = [:]
+        await load()
+    }
+
     private func loadTop10Content(generation: Int) async -> Bool {
+        // On their own: Trakt being slow or down doesn't hold them back.
+        Task { await loadServiceCharts() }
         do {
             // Fetch top 10 from Trakt
             let traktPeriod = period.traktPeriod
@@ -297,40 +345,14 @@ class NewPopularViewModel: ObservableObject {
             let (moviePosters, showPosters) = await (moviePostersTask, showPostersTask)
             guard isCurrent(generation) else { return false }
 
-            var items: [DisplayMediaItem] = []
-
-            // Process movies
-            for (index, item) in moviesRes.prefix(10).enumerated() {
-                guard let movie = item.movie, let tmdbId = movie.ids.tmdb else { continue }
-                items.append(DisplayMediaItem(
-                    id: "tmdb:movie:\(tmdbId)",
-                    title: movie.title,
-                    imageURL: moviePosters[tmdbId],
-                    subtitle: movie.year.map(String.init),
-                    badge: "#\(index + 1)",
-                    rank: index + 1,
-                    mediaType: "movie",
-                    artPath: nil
-                ))
+            topMovies = moviesRes.prefix(10).compactMap { entry in
+                guard let movie = entry.movie, let id = movie.ids.tmdb else { return nil }
+                return Self.chartItem(id: "tmdb:movie:\(id)", title: movie.title, type: "movie", poster: moviePosters[id], year: movie.year)
             }
-
-            // Process shows
-            for (index, item) in showsRes.prefix(10).enumerated() {
-                guard let show = item.show, let tmdbId = show.ids.tmdb else { continue }
-                items.append(DisplayMediaItem(
-                    id: "tmdb:tv:\(tmdbId)",
-                    title: show.title,
-                    imageURL: showPosters[tmdbId],
-                    subtitle: show.year.map(String.init),
-                    badge: "#\(index + 1 + items.count)",
-                    rank: index + 1 + items.count,
-                    mediaType: "tv",
-                    artPath: nil
-                ))
+            topShows = showsRes.prefix(10).compactMap { entry in
+                guard let show = entry.show, let id = show.ids.tmdb else { return nil }
+                return Self.chartItem(id: "tmdb:tv:\(id)", title: show.title, type: "show", poster: showPosters[id], year: show.year)
             }
-
-            // Combine and sort by rank
-            top10 = items.sorted { ($0.rank ?? 0) < ($1.rank ?? 0) }.prefix(10).map { $0 }
             return true
 
         } catch {
@@ -489,7 +511,7 @@ class NewPopularViewModel: ObservableObject {
             return items.prefix(20).map { item in
                 // Use art field for backdrop fallback
                 return DisplayMediaItem(
-                    id: "plex:\(item.ratingKey)",
+                    id: PlexRef.prefixed(item.ratingKey),
                     title: item.title ?? item.grandparentTitle ?? String(localized: "Unknown"),
                     imageURL: ImageService.shared.plexImageURL(path: item.thumb, width: 342),
                     subtitle: item.year.map(String.init),
@@ -508,94 +530,49 @@ class NewPopularViewModel: ObservableObject {
     private func fetchPlexPopular() async throws -> [DisplayMediaItem] {
         guard !AppModeStore.shared.isStremioOnly else { return [] }
         print("🔍 [NewPopular] Starting fetchPlexPopular")
-        do {
-            // Fetch libraries
-            let libraries = try await apiClient.getPlexLibraries()
-            print("📚 [NewPopular] Got libraries: \(libraries.count) directories")
-            guard !libraries.isEmpty else {
-                print("⚠️ [NewPopular] No directories found")
+        // Every movie and show library of every server; the same title on several of them once.
+        let titles = await apiClient.plexMergedTitles { (server: PlexServerHandle) in
+            let libraries = try await server.service.getLibraries().filter { $0.type == "movie" || $0.type == "show" }
+            return await concurrentMap(libraries) { library -> [FlixorKit.PlexMediaItem] in
+                let type = library.type == "movie" ? 1 : 2
+                // Try lastViewedAt first
+                for sort in ["lastViewedAt:desc", "viewCount:desc"] {
+                    if let page = try? await server.service.getLibraryItemsWithPagination(
+                        key: library.key, type: type, sort: sort, limit: 50, offset: 0
+                    ) { return page.items }
+                }
                 return []
-            }
-            let dirs = libraries
-
-            // Fetch from each movie/show library in parallel, keeping library order
-            let mediaLibraries = dirs.filter { $0.type == "movie" || $0.type == "show" }
-            let api = apiClient
-            let perLibrary = await withTaskGroup(of: (Int, [PlexMediaItem]).self) { group -> [[PlexMediaItem]] in
-                for (index, library) in mediaLibraries.enumerated() {
-                    let key = library.key
-                    let typeNum = library.type == "movie" ? 1 : 2
-                    group.addTask {
-                        // Try lastViewedAt first
-                        var response: PlexLibraryResponse? = nil
-                        do {
-                            response = try await api.getPlexLibraryAll(
-                                sectionKey: key,
-                                type: typeNum,
-                                sort: "lastViewedAt:desc",
-                                limit: 50
-                            )
-                        } catch {
-                            print("⚠️ [NewPopular] lastViewedAt failed for \(key): \(error), trying viewCount")
-                            do {
-                                response = try await api.getPlexLibraryAll(
-                                    sectionKey: key,
-                                    type: typeNum,
-                                    sort: "viewCount:desc",
-                                    limit: 50
-                                )
-                            } catch {
-                                print("❌ [NewPopular] viewCount also failed for \(key): \(error)")
-                            }
-                        }
-                        return (index, response?.Metadata ?? [])
-                    }
-                }
-                var results = Array(repeating: [PlexMediaItem](), count: mediaLibraries.count)
-                for await (index, items) in group {
-                    results[index] = items
-                }
-                return results
-            }
-            let allItems = perLibrary.flatMap { $0 }
-
-            print("📊 [NewPopular] Total items collected: \(allItems.count)")
-
-            // Score items based on lastViewedAt and viewCount
-            let scored = allItems.map { item -> (item: PlexMediaItem, score: Int) in
-                let lv = item.lastViewedAt ?? 0
-                let vc = item.viewCount ?? 0
-                let score = lv * 10 + vc
-                return (item, score)
-            }
-
-            // Sort by score and take top 20
-            let topItems = scored.sorted { $0.score > $1.score }.prefix(20)
-            print("🏆 [NewPopular] Top 20 items selected, scores range: \(topItems.first?.score ?? 0) to \(topItems.last?.score ?? 0)")
-
-            let result = topItems.map { tuple in
-                let item = tuple.item
-                let thumb = item.thumb ?? item.parentThumb ?? item.grandparentThumb
-
-                return DisplayMediaItem(
-                    id: "plex:\(item.ratingKey)",
-                    title: item.title ?? item.grandparentTitle ?? String(localized: "Unknown"),
-                    imageURL: ImageService.shared.plexImageURL(path: thumb, width: 342),
-                    subtitle: item.year.map(String.init),
-                    badge: String(localized: "Popular"),
-                    rank: nil,
-                    mediaType: item.type == "movie" ? "movie" : "tv",
-                    artPath: item.art
-                )
-            }
-
-            print("✅ [NewPopular] Returning \(result.count) popular items")
-            return result
-
-        } catch {
-            print("❌ [NewPopular] Failed to fetch Plex popular: \(error)")
-            return []
+            }.flatMap { $0 }
         }
+        print("📊 [NewPopular] Total items collected: \(titles.count)")
+
+        // Score items based on lastViewedAt and viewCount
+        let scored = titles.map { title -> (item: FlixorKit.PlexMediaItem, score: Int) in
+            (title.item, (title.item.lastViewedAt ?? 0) * 10 + (title.item.viewCount ?? 0))
+        }
+
+        // Sort by score and take top 20
+        let topItems = scored.sorted { $0.score > $1.score }.prefix(20)
+        print("🏆 [NewPopular] Top 20 items selected, scores range: \(topItems.first?.score ?? 0) to \(topItems.last?.score ?? 0)")
+
+        let result = topItems.map { tuple in
+            let item = tuple.item
+            let thumb = item.thumb ?? item.grandparentThumb
+
+            return DisplayMediaItem(
+                id: PlexRef.prefixed(item.ratingKey ?? ""),
+                title: item.title ?? item.grandparentTitle ?? String(localized: "Unknown"),
+                imageURL: ImageService.shared.plexImageURL(path: thumb, width: 342),
+                subtitle: item.year.map(String.init),
+                badge: String(localized: "Popular"),
+                rank: nil,
+                mediaType: item.type == "movie" ? "movie" : "tv",
+                artPath: item.art
+            )
+        }
+
+        print("✅ [NewPopular] Returning \(result.count) popular items")
+        return result
     }
 
     private func formatReleaseDate(_ dateString: String) -> String {

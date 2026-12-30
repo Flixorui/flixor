@@ -118,6 +118,7 @@ struct PlayerView: View {
     }
 
     private var pipDisplayTitle: String {
+        let item = viewModel.item
         if item.type == "episode",
            let showName = item.grandparentTitle,
            item.parentIndex != nil,
@@ -128,6 +129,7 @@ struct PlayerView: View {
     }
 
     private var pipDisplaySubtitle: String? {
+        let item = viewModel.item
         if item.type == "episode",
            let seasonNum = item.parentIndex,
            let episodeNum = item.index {
@@ -154,10 +156,12 @@ struct PlayerView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            // Video Player (MPV)
+            // Video
             Group {
                 if let playbackEngine = viewModel.playbackEngine {
                     MPVVideoViewWrapper(engine: playbackEngine, isPiPActive: $isPiPActive, mpvPiPViewController: $mpvPiPViewController)
+                        // Another engine brings its own view.
+                        .id(ObjectIdentifier(playbackEngine))
                         .ignoresSafeArea()
                         .onTapGesture {
                             viewModel.togglePlayPause()
@@ -171,6 +175,12 @@ struct PlayerView: View {
             // Loading Indicator
             if viewModel.isLoading {
                 PlayerLoadingOverlay(viewModel: viewModel)
+            } else if viewModel.isBuffering, viewModel.isPlaying, viewModel.error == nil {
+                ProgressView()
+                    .scaleEffect(1.5)
+                    .tint(.white)
+                    .accessibilityLabel("Buffering")
+                    .allowsHitTesting(false)
             }
 
             // Error State
@@ -184,7 +194,9 @@ struct PlayerView: View {
                     onRetry: {
                         viewModel.retry()
                     },
-                    onChooseSource: canChooseAnotherSource ? { viewModel.openSourcesPicker() } : nil
+                    onChooseSource: canChooseAnotherSource ? { viewModel.openSourcesPicker() } : nil,
+                    onPlayWithMPV: viewModel.offersMPV ? { viewModel.playWithMPV() } : nil,
+                    onStreamFromPlex: viewModel.offersMPV && viewModel.sourceKind == .plex && !viewModel.currentURLIsHLS ? { viewModel.streamFromPlex() } : nil
                 )
             }
 
@@ -241,6 +253,7 @@ struct PlayerView: View {
             // Stream engine status, 2x badge and keyboard feedback (top centre)
             PlayerStatusStack(
                 status: viewModel.streamEngineStatus?.message,
+                notice: viewModel.notice,
                 isSpeedBoostActive: viewModel.isSpeedBoostActive,
                 feedback: keyboardFeedback
             )
@@ -337,9 +350,16 @@ struct PlayerView: View {
         .onChange(of: viewModel.xray == nil) { gone in
             if gone { isXRayPanelOpen = false }
         }
+        .onChange(of: subtitleRaise) { viewModel.playbackEngine?.raiseSubtitles(above: $0) }
         .onChange(of: viewModel.isPlaying) { isPlaying in
             MPVPiPWindowManager.shared.updatePlaybackState(isPlaying: isPlaying)
         }
+    }
+
+    /// What the controls cover at the bottom; subtitles in the Picture in Picture window stay put.
+    private var subtitleRaise: CGFloat {
+        guard showControls, !isPiPActive, !viewModel.isLoading, viewModel.error == nil else { return 0 }
+        return viewModel.xray != nil && !isXRayPanelOpen ? 180 : 110
     }
 
     private var isNextEpisodeOverlayVisible: Bool {

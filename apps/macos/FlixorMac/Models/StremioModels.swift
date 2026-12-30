@@ -208,7 +208,7 @@ struct StremioMetaDetail: Codable, Hashable {
 
 struct StremioAddonManifest: Codable, Hashable, Identifiable {
     let id: String
-    let installationId: String
+    var installationId: String
     let name: String
     let version: String
     let description: String?

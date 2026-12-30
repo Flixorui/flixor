@@ -29,6 +29,9 @@ final class SubtitleOverlayView: NSView {
     }
     var aspect: PlayerAspectMode = .fit { didSet { updateLayout() } }
     var zoom: Double = 1 { didSet { updateLayout() } }
+    /// Height at the bottom that the player's controls cover.
+    var raise: CGFloat = 0 { didSet { if raise != oldValue { placeLayers() } } }
+    private var textFrame = CGRect.zero
     private var position = 100
     /// Displayed size of the video (pixel aspect applied).
     var videoSize: CGSize = .zero { didSet { if videoSize != oldValue { updateLayout() } } }
@@ -244,12 +247,23 @@ final class SubtitleOverlayView: NSView {
                             width: (picture.width * scale).rounded(), height: (picture.height * scale).rounded()),
             video: videoSize
         ))
+        placeLayers()
+        drawText()
+    }
+
+    private func placeLayers() {
         withoutAnimation {
+            textLayer.frame = raised(textFrame)
             for (id, layer) in imageLayers {
-                if let entry = imageCues.first(where: { $0.cue.id == id }) { layer.frame = frame(of: entry.image) }
+                if let entry = imageCues.first(where: { $0.cue.id == id }) { layer.frame = raised(frame(of: entry.image)) }
             }
         }
-        drawText()
+    }
+
+    /// Lines at the bottom move up over the controls; anything taller or higher up stays.
+    private func raised(_ frame: CGRect) -> CGRect {
+        guard raise > 0, frame.midY > bounds.midY, frame.minY > raise else { return frame }
+        return frame.offsetBy(dx: 0, dy: -max(0, frame.maxY - (bounds.height - raise)))
     }
 
     /// Image subtitles say where they go relative to their canvas, which spans the picture's width.
@@ -311,8 +325,9 @@ final class SubtitleOverlayView: NSView {
                 let scale = self.scale
                 self.withoutAnimation {
                     self.textLayer.contents = frame.image
-                    self.textLayer.frame = CGRect(x: frame.rect.minX / scale, y: frame.rect.minY / scale,
-                                                  width: frame.rect.width / scale, height: frame.rect.height / scale)
+                    self.textFrame = CGRect(x: frame.rect.minX / scale, y: frame.rect.minY / scale,
+                                            width: frame.rect.width / scale, height: frame.rect.height / scale)
+                    self.textLayer.frame = self.raised(self.textFrame)
                 }
             }
         }
@@ -331,7 +346,7 @@ final class SubtitleOverlayView: NSView {
             for entry in now where imageLayers[entry.cue.id] == nil {
                 let layer = CALayer()
                 layer.contents = entry.image.cgImage
-                layer.frame = frame(of: entry.image)
+                layer.frame = raised(frame(of: entry.image))
                 self.layer?.addSublayer(layer)
                 imageLayers[entry.cue.id] = layer
             }

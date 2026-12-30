@@ -14,6 +14,7 @@ struct DetailsFloatingHeader: View {
     let onPlay: (() -> Void)?
     /// "Play" plays from Plex; otherwise it opens addon sources.
     let playsFromPlex: Bool
+    let playTitle: String
     let horizontalPadding: CGFloat
 
     @Environment(\.flixorTheme) private var theme
@@ -33,7 +34,7 @@ struct DetailsFloatingHeader: View {
                     HStack(spacing: DS.Space.s6) {
                         Image(systemName: "play.fill")
                             .font(.flixorIcon(DS.Icon.xs, weight: .semibold))
-                        Text("Play")
+                        Text(playTitle)
                             .font(.flixor(.callout, weight: .semibold))
                     }
                     .foregroundStyle(Color.black)
@@ -43,8 +44,8 @@ struct DetailsFloatingHeader: View {
                     .clipShape(RoundedRectangle(cornerRadius: DS.Radius.button, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help(playsFromPlex ? "Play" : "Play with addons")
-                .accessibilityLabel(playsFromPlex ? "Play" : "Play with addons")
+                .help(playsFromPlex ? playTitle : String(localized: "Play with addons"))
+                .accessibilityLabel(playsFromPlex ? playTitle : String(localized: "Play with addons"))
             }
 
             if let watchlistId = vm.heroWatchlistCanonicalId {

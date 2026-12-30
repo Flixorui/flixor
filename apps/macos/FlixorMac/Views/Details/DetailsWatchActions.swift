@@ -229,7 +229,10 @@ struct DetailsDownloadRequest {
     let parentIndex: Int?
     let index: Int?
 
-    var globalKey: String { "\(serverId):\(ratingKey)" }
+    @MainActor var globalKey: String {
+        let source = DownloadManager.source(of: ratingKey, serverId: serverId)
+        return "\(source.serverId):\(source.ratingKey)"
+    }
 
     @MainActor func start() {
         DownloadManager.shared.queueDownload(

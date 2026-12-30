@@ -248,8 +248,9 @@ extension DetailsViewModel {
 
         // Update VM with Plex mapping
         let rk = match.ratingKey
-        self.playableId = "plex:\(rk)"
+        self.playableId = PlexRef.prefixed(rk)
         self.plexRatingKey = rk
+        self.watchCopies(of: rk)
         if let firstGuid = match.Guid?.compactMap({ $0.id }).first {
             self.plexGuid = firstGuid
         }
@@ -293,12 +294,12 @@ extension DetailsViewModel {
     /// Full metadata for the match's ratings (search results don't include them).
     func loadPlexMatchRatings(_ match: PlexMatch) async {
         let item = match.item
-        guard let plexServer = FlixorCore.shared.plexServer else {
+        guard let target = try? api.plexTarget(match.ratingKey) else {
             parseRatings(from: item.Rating, fallbackRating: item.rating, fallbackAudienceRating: item.audienceRating)
             return
         }
         do {
-            let fullMeta = try await plexServer.getMetadata(ratingKey: match.ratingKey)
+            let fullMeta = try await target.service.getMetadata(ratingKey: target.key)
             parseRatingsFromPlexMeta(plexItemToMeta(fullMeta))
         } catch {
             print("⚠️ [mapToPlex] Failed to fetch full metadata for ratings: \(error)")

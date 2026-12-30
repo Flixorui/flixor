@@ -61,22 +61,19 @@ extension DetailsViewModel {
                     _ = await imdbBacked
                     try await details
                 }
-            } else if item.id.hasPrefix("plex:") {
+            } else if PlexRef.isPlex(item.id) {
                 print("📀 [Details] Loading native Plex item (prefixed)")
-                let rk = String(item.id.dropFirst(5))
+                let rk = PlexRef.scopedKey(item.id)
                 plexRatingKey = rk
-                guard let plexServer = FlixorCore.shared.plexServer else {
-                    throw NSError(domain: "DetailsVM", code: -1, userInfo: [NSLocalizedDescriptionKey: String(localized: "No Plex server connected")])
-                }
-                let plexItem = try await plexServer.getMetadata(ratingKey: rk)
-                let meta = plexItemToMeta(plexItem)
-                try await loadNativePlex(meta: meta, item: item, ratingKey: rk, playableId: item.id, keepsPlexGuid: true)
+                let target = try api.plexTarget(rk)
+                let meta = plexItemToMeta(target.scoped(try await target.service.getMetadata(ratingKey: target.key)))
+                try await loadNativePlex(meta: meta, item: item, ratingKey: rk, playableId: PlexRef.prefixed(rk), keepsPlexGuid: true)
             } else {
                 // Treat plain IDs (like "37357") as Plex ratingKeys
                 print("📀 [Details] Loading native Plex item (plain ID)")
                 let rk = item.id
                 let meta: PlexMeta = try await api.get("/api/plex/metadata/\(rk)")
-                try await loadNativePlex(meta: meta, item: item, ratingKey: rk, playableId: "plex:\(rk)", keepsPlexGuid: false)
+                try await loadNativePlex(meta: meta, item: item, ratingKey: rk, playableId: PlexRef.prefixed(rk), keepsPlexGuid: false)
             }
         } catch {
             print("❌ [Details] Load failed: \(error)")
@@ -144,6 +141,7 @@ extension DetailsViewModel {
 
         addBadge("Plex")
         playableId = pid
+        watchCopies(of: rk)
         print("✅ [Details] Plex metadata loaded, playableId set to: \(playableId ?? "nil")")
         parseRatingsFromPlexMeta(meta)
 
@@ -208,6 +206,7 @@ extension DetailsViewModel {
         // loadPlexEpisodes and the On Deck request drop their results if a
         // title is opened in place meanwhile (loadToken / playableId checks).
 
+        await refreshCopies()
         if isSeason {
             if let key = plexRatingKey { await loadPlexEpisodes(seasonKey: key) }
             return
@@ -269,6 +268,7 @@ extension DetailsViewModel {
         networks = []
         collections = []
         studio = nil
+        forgetCopies()
         versions = []
         activeVersionId = nil
         audioTracks = []

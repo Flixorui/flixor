@@ -150,7 +150,12 @@ final class LibraryScreenSettings: ObservableObject {
         guard id != target, let from = ids.firstIndex(of: id), let to = ids.firstIndex(of: target) else { return }
         ids.remove(at: from)
         ids.insert(id, at: to)
-        tabOrder = ids
+        setTabOrder(ids)
+    }
+
+    /// Libraries that are not listed now (their server is offline or off) keep their place after these.
+    func setTabOrder(_ ids: [String]) {
+        tabOrder = ids + tabOrder.filter { !ids.contains($0) }
     }
 
     // MARK: Memory

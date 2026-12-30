@@ -98,11 +98,14 @@ enum PlaybackQuality: String, CaseIterable, Identifiable, Codable {
 /// Kept apart from PlayerViewModel so position updates don't redraw the whole player.
 final class PlaybackClock: ObservableObject {
     @Published var time: TimeInterval = 0
+    /// How far the file has been read ahead.
+    @Published var buffered: TimeInterval?
 }
 
 /// Stats overlay values, apart from PlayerViewModel so only the overlay redraws.
 final class PlaybackStatsModel: ObservableObject {
     @Published var stats: PerformanceStats?
+    @Published var nowPlaying = NowPlayingInfo()
 }
 
 /// When the next-episode countdown starts, worked out from markers, chapters and duration.

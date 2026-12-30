@@ -10,14 +10,15 @@ import Foundation
 extension PlayerViewModel {
     /// - Parameter resumeIsExact: The resume position continues a running playback
     ///   (source recovery or switch) rather than a saved one.
-    func loadExternalStream(_ streamItem: StreamPlaybackItem, resumeIsExact: Bool = false) async {
+    /// - Parameter resumeAt: Where to carry on, instead of the item's own position.
+    func loadExternalStream(_ streamItem: StreamPlaybackItem, resumeIsExact: Bool = false, resumeAt: TimeInterval? = nil) async {
         isLoading = true
         error = nil
+        offersMPV = false
         initialSeekApplied = false
-        forcedResumeSeconds = TimeInterval(streamItem.resumePositionMs ?? 0) / 1000.0
-        forcedResumeIsExact = resumeIsExact
+        forcedResumeSeconds = resumeAt ?? TimeInterval(streamItem.resumePositionMs ?? 0) / 1000.0
+        forcedResumeIsExact = resumeIsExact || resumeAt != nil
         currentURLIsHLS = false
-        isTranscoding = false
         resetStreamRecoveryForUserLoad()
         // Skip segments and next-episode data belong to the title, not the source:
         // keep them across source switches and recovery, reload for a new title.
@@ -40,7 +41,7 @@ extension PlayerViewModel {
         availableStremioSources = streamItem.availableStreams
         currentStremioSourceId = streamItem.availableStreams.first(where: { $0.url == streamItem.uri && $0.addonId == streamItem.addonId })?.id
         selectedExternalSubtitleId = nil
-        cleanupExternalSubtitleFiles()
+        if carriedTracks?.subtitleFile == nil { cleanupExternalSubtitleFiles() }
 
         do {
             guard let engine = self.playbackEngine else {
@@ -54,6 +55,7 @@ extension PlayerViewModel {
             streamURL = URL(string: streamItem.uri)
             armStreamLoadWatchdog(uri: streamItem.uri)
             engine.loadFile(streamItem.uri, headers: Dictionary(uniqueKeysWithValues: streamItem.headers.map { ($0.name, $0.value) }), startAt: startPosition)
+            engine.play()
             startProgressTracking()
 
             if isNewTitle {
@@ -157,8 +159,7 @@ extension PlayerViewModel {
         forcedResumeSeconds = TimeInterval(resumePositionMs) / 1000.0
         initialSeekApplied = false
         currentStremioSourceId = stream.id
-        selectedExternalSubtitleId = nil
-        cleanupExternalSubtitleFiles()
+        carryTracks()
         await loadExternalStream(replacement, resumeIsExact: true)
     }
 

@@ -180,7 +180,7 @@ enum StageAIToolProbe {
             }
             let genre = await tool(toolbox, "search_my_library", #"{"query":"something funny and short"}"#)
             print("[AIProbe] search_my_library (genre, length): \(summary(genre))")
-            let watched = await StageAskPlexData.watchedTitles()
+            let watched = await AskPlexData.watchedTitles()
             print("[AIProbe] why taste from Plex: \(watched.count) titles; \(watched.prefix(3).map(\.title).joined(separator: " | "))")
             if let show = watched.first(where: { $0.key.hasPrefix("tv:") && $0.started }), let id = Int(show.key.dropFirst(3)) {
                 let progress = await AIRecapService.progress(tmdbId: id, imdbId: nil)

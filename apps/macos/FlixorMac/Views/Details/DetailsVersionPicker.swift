@@ -16,11 +16,14 @@ struct VersionPickerSheet: View {
     let onSelect: (DetailsViewModel.VersionDetail) -> Void
     let onCancel: () -> Void
 
+    /// Files on several servers: each row says which server it is on.
+    private var showsServers: Bool { Set(versions.compactMap { $0.copy?.serverId }).count > 1 }
+
     var body: some View {
         VStack(spacing: 0) {
             // Header
             HStack {
-                Text("Select Version")
+                Text(showsServers ? "Play From" : "Select Version")
                     .font(.title2)
                     .fontWeight(.semibold)
 
@@ -48,7 +51,7 @@ struct VersionPickerSheet: View {
             ScrollView {
                 VStack(spacing: DS.Space.s12) {
                     ForEach(versions) { version in
-                        VersionRowButton(version: version) {
+                        VersionRowButton(version: version, showsServer: showsServers) {
                             onSelect(version)
                         }
                     }
@@ -56,13 +59,14 @@ struct VersionPickerSheet: View {
                 .padding(DS.Space.s20)
             }
         }
-        .frame(width: 500, height: min(CGFloat(versions.count) * 90 + 180, 500))
+        .frame(width: 500, height: min(CGFloat(versions.count) * (showsServers ? 112 : 90) + 180, 500))
         .background(.ultraThinMaterial)
     }
 }
 
 private struct VersionRowButton: View {
     let version: DetailsViewModel.VersionDetail
+    let showsServer: Bool
     let onTap: () -> Void
 
     @State private var isHovered = false
@@ -82,6 +86,15 @@ private struct VersionRowButton: View {
             return String(format: "%.1f GB", mb / 1024)
         }
         return String(format: "%.0f MB", mb)
+    }
+
+    private var serverLine: String? {
+        guard showsServer, let copy = version.copy else { return nil }
+        switch copy.route {
+        case .local: return copy.serverName
+        case .remote: return "\(copy.serverName) · \(String(localized: "Remote"))"
+        case .relay: return "\(copy.serverName) · \(String(localized: "Plex relay"))"
+        }
     }
 
     private var hasAtmos: Bool {
@@ -118,6 +131,12 @@ private struct VersionRowButton: View {
 
                 // Version info
                 VStack(alignment: .leading, spacing: DS.Space.s6) {
+                    if let serverLine {
+                        Label(serverLine, systemImage: "server.rack")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+
                     // Main label (e.g., "4K HEVC 8CH")
                     Text(version.label)
                         .font(.headline)

@@ -78,23 +78,27 @@ class APIClient: ObservableObject {
     // MARK: - Plex Routing
 
     private func routePlexRequest<T: Decodable>(path: String, params: [String: String], bypassCache: Bool = false) async throws -> T {
-        guard let plexServer = FlixorCore.shared.plexServer else {
+        guard FlixorCore.shared.plexServer != nil else {
             throw APIError.serverError(String(localized: "No Plex server connected"))
         }
+        let pool = FlixorCore.shared.plexPool
 
         let subpath = String(path.dropFirst("/api/plex/".count))
 
+        // Every key in a path may be a scoped key (`<serverId>:<key>`, see PlexRef): the request goes to
+        // that server, and what comes back is marked with it (PlexMediaItem.scoped).
+
         // /api/plex/metadata/{ratingKey}
         if subpath.hasPrefix("metadata/") {
-            let ratingKey = String(subpath.dropFirst("metadata/".count))
-            let item = try await plexServer.getMetadata(ratingKey: ratingKey, bypassCache: bypassCache)
-            return try await encodeAndDecode(item)
+            let target = try plexTarget(String(subpath.dropFirst("metadata/".count)))
+            let item = try await target.service.getMetadata(ratingKey: target.key, bypassCache: bypassCache)
+            return try await encodeAndDecode(target.scoped(item))
         }
 
         // /api/plex/markers/{ratingKey} - fetch intro/credits markers
         if subpath.hasPrefix("markers/") {
-            let ratingKey = String(subpath.dropFirst("markers/".count))
-            let markers = try await plexServer.getMarkers(ratingKey: ratingKey)
+            let target = try plexTarget(String(subpath.dropFirst("markers/".count)))
+            let markers = try await target.service.getMarkers(ratingKey: target.key)
             return try await encodeAndDecode(markers)
         }
 
@@ -102,7 +106,10 @@ class APIClient: ObservableObject {
         if subpath.hasPrefix("dir/library/metadata/") && subpath.contains("/children") {
             let parts = subpath.dropFirst("dir/library/metadata/".count).split(separator: "/")
             if let key = parts.first {
-                let items = try await plexServer.getChildren(ratingKey: String(key))
+                // A show kept on several servers lists the seasons and episodes of all of them (PlexSiblings).
+                let key = String(key).removingPercentEncoding ?? String(key)
+                _ = try plexTarget(key)
+                let items = try await pool.children(of: key)
                 let response = PlexChildrenResponse(Metadata: items, size: items.count)
                 return try await encodeAndDecode(response)
             }
@@ -112,9 +119,9 @@ class APIClient: ObservableObject {
         if subpath.hasPrefix("dir/library/metadata/") && subpath.contains("/onDeck") {
             let parts = subpath.dropFirst("dir/library/metadata/".count).split(separator: "/")
             if let key = parts.first {
-                // Try to get on deck - this might not be directly available
-                let items = try await plexServer.getOnDeck()
-                let filtered = items.filter { $0.grandparentRatingKey == String(key) }
+                let key = String(key).removingPercentEncoding ?? String(key)
+                _ = try plexTarget(key)
+                let filtered = [await pool.onDeck(ofShow: key)].compactMap { $0 }
                 let response = PlexChildrenResponse(Metadata: filtered, size: filtered.count)
                 return try await encodeAndDecode(response)
             }
@@ -128,14 +135,16 @@ class APIClient: ObservableObject {
             if dirPath.hasPrefix("library/sections/") && dirPath.contains("/all") {
                 // Extract section key from path like "library/sections/2/all"
                 let afterSections = String(dirPath.dropFirst("library/sections/".count))
-                let key = String(afterSections.prefix(while: { $0 != "/" }))
+                let targets = try plexTargets(String(afterSections.prefix(while: { $0 != "/" })))
                 let type = params["type"].flatMap { Int($0) }
                 let sort = params["sort"]
                 let limit = params["limit"].flatMap { Int($0) } ?? params["X-Plex-Container-Size"].flatMap { Int($0) }
                 let offset = params["offset"].flatMap { Int($0) } ?? params["X-Plex-Container-Start"].flatMap { Int($0) }
                 let genre = params["genre"]
-                let result = try await plexServer.getLibraryItemsWithPagination(key: key, type: type, sort: sort, limit: limit, offset: offset, genre: genre)
-                let response = PlexDirResponse(MediaContainer: PlexDirContainer(Metadata: result.items))
+                let items = try await plexMerged(targets) {
+                    try await $0.service.getLibraryItemsWithPagination(key: $0.key, type: type, sort: sort, limit: limit, offset: offset, genre: genre).items
+                }
+                let response = PlexDirResponse(MediaContainer: PlexDirContainer(Metadata: items))
                 return try await encodeAndDecode(response)
             }
 
@@ -143,16 +152,16 @@ class APIClient: ObservableObject {
             if dirPath.hasPrefix("library/sections/") && dirPath.contains("/recentlyAdded") {
                 // Extract section key from path like "library/sections/2/recentlyAdded"
                 let afterSections = String(dirPath.dropFirst("library/sections/".count))
-                let key = String(afterSections.prefix(while: { $0 != "/" }))
-                let items = try await plexServer.getRecentlyAdded(libraryKey: key)
+                let targets = try plexTargets(String(afterSections.prefix(while: { $0 != "/" })))
+                let items = try await plexMerged(targets, order: .added) { try await $0.service.getRecentlyAdded(libraryKey: $0.key) }
                 let response = PlexDirResponse(MediaContainer: PlexDirContainer(Metadata: items))
                 return try await encodeAndDecode(response)
             }
 
             // Generic directory fetch - use children or library items
             if dirPath.hasPrefix("library/metadata/") {
-                let key = String(dirPath.dropFirst("library/metadata/".count).prefix(while: { $0 != "/" }))
-                let items = try await plexServer.getChildren(ratingKey: key)
+                let target = try plexTarget(String(dirPath.dropFirst("library/metadata/".count).prefix(while: { $0 != "/" })))
+                let items = target.scoped(try await target.service.getChildren(ratingKey: target.key))
                 let response = PlexDirResponse(MediaContainer: PlexDirContainer(Metadata: items))
                 return try await encodeAndDecode(response)
             }
@@ -162,7 +171,8 @@ class APIClient: ObservableObject {
         if subpath.hasPrefix("search") {
             let query = params["query"] ?? ""
             let type = params["type"].flatMap { Int($0) }
-            let items = try await plexServer.search(query: query, type: type)
+            // Every connected server, the same title folded into one result.
+            let items = await plexMerged { try await $0.search(query: query, type: type) }
             // Return items array directly (not wrapped) - SearchViewModel expects [PlexSearchItem]
             return try await encodeAndDecode(items)
         }
@@ -171,16 +181,17 @@ class APIClient: ObservableObject {
         if subpath.hasPrefix("findByGuid") {
             let guid = params["guid"] ?? ""
             let type = params["type"].flatMap { Int($0) }
-            let items = try await plexServer.findByGuid(guid: guid, type: type)
+            // The best copy first when several servers have the title.
+            let items = await plexMerged { try await $0.findByGuid(guid: guid, type: type) }
             let response = PlexSearchResponse(MediaContainer: PlexSearchContainer(Metadata: items))
             return try await encodeAndDecode(response)
         }
 
         // /api/plex/tmdb-match - Get TMDB backdrop for a Plex item
         if subpath.hasPrefix("tmdb-match") {
-            let ratingKey = params["ratingKey"] ?? ""
+            let target = try plexTarget(params["ratingKey"] ?? "")
             // Get Plex metadata to find TMDB GUID
-            let meta = try await plexServer.getMetadata(ratingKey: ratingKey)
+            let meta = try await target.service.getMetadata(ratingKey: target.key)
             let mediaType = (meta.type == "movie") ? "movie" : "tv"
 
             // Extract TMDB ID from guids
@@ -217,14 +228,14 @@ class APIClient: ObservableObject {
 
         // /api/plex/libraries
         if subpath == "libraries" {
-            let libs = try await plexServer.getLibraries()
-            return try await encodeAndDecode(libs)
+            // The libraries of every connected server, each named after its server when there are several.
+            return try await encodeAndDecode(try await plexLibraries())
         }
 
         // /api/plex/library/{key}/genre
         if subpath.hasPrefix("library/") && subpath.contains("/genre") {
-            let key = String(subpath.dropFirst("library/".count).prefix(while: { $0 != "/" }))
-            let genres = try await plexServer.getLibraryGenres(key: key)
+            let target = try plexTarget(String(subpath.dropFirst("library/".count).prefix(while: { $0 != "/" })))
+            let genres = try await target.service.getLibraryGenres(key: target.key)
             // Map to DirectoryEntry format expected by LibraryViewModel
             let entries = genres.map { DirectoryEntry(key: $0.key, title: $0.title) }
             let response = DirectoryResponseWrapper(Directory: entries)
@@ -233,8 +244,8 @@ class APIClient: ObservableObject {
 
         // /api/plex/library/{key}/year
         if subpath.hasPrefix("library/") && subpath.contains("/year") {
-            let key = String(subpath.dropFirst("library/".count).prefix(while: { $0 != "/" }))
-            let years = try await plexServer.getLibraryYears(key: key)
+            let target = try plexTarget(String(subpath.dropFirst("library/".count).prefix(while: { $0 != "/" })))
+            let years = try await target.service.getLibraryYears(key: target.key)
             // Map to DirectoryEntry format expected by LibraryViewModel
             let entries = years.map { DirectoryEntry(key: $0.key, title: $0.title) }
             let response = DirectoryResponseWrapper(Directory: entries)
@@ -243,19 +254,19 @@ class APIClient: ObservableObject {
 
         // /api/plex/library/{key}/all
         if subpath.hasPrefix("library/") && subpath.contains("/all") {
-            let key = String(subpath.dropFirst("library/".count).prefix(while: { $0 != "/" }))
+            let target = try plexTarget(String(subpath.dropFirst("library/".count).prefix(while: { $0 != "/" })))
             let type = params["type"].flatMap { Int($0) }
             let sort = params["sort"]
             let limit = params["limit"].flatMap { Int($0) } ?? params["X-Plex-Container-Size"].flatMap { Int($0) }
             let offset = params["offset"].flatMap { Int($0) } ?? params["X-Plex-Container-Start"].flatMap { Int($0) }
             let genre = params["genre"]
-            let result = try await plexServer.getLibraryItemsWithPagination(key: key, type: type, sort: sort, limit: limit, offset: offset, genre: genre)
+            let result = try await target.service.getLibraryItemsWithPagination(key: target.key, type: type, sort: sort, limit: limit, offset: offset, genre: genre)
             // Wrap in response format expected by LibraryViewModel
             let response = LibraryItemsResponse(
                 size: result.size,
                 totalSize: result.totalSize,
                 offset: result.offset,
-                Metadata: result.items
+                Metadata: target.scoped(result.items)
             )
             return try await encodeAndDecode(response)
         }
@@ -264,8 +275,9 @@ class APIClient: ObservableObject {
         // LibraryViewModel has always called this; without a route the Collections
         // tab threw invalidURL every time.
         if subpath.hasPrefix("library/") && subpath.hasSuffix("/collections") {
-            let key = String(subpath.dropFirst("library/".count).prefix(while: { $0 != "/" }))
-            let collections = try await plexServer.getCollections(libraryKey: key)
+            let target = try plexTarget(String(subpath.dropFirst("library/".count).prefix(while: { $0 != "/" })))
+            let collections = try await target.service.getCollections(libraryKey: target.key)
+                .map { $0.scoped(to: target.serverId, service: target.service) }
             let response = CollectionsResponse(Metadata: collections)
             return try await encodeAndDecode(response)
         }
@@ -279,7 +291,7 @@ class APIClient: ObservableObject {
 
         // /api/plex/recent
         if subpath == "recent" {
-            let items = try await plexServer.getRecentlyAdded()
+            let items = await plexMerged(order: .added) { try await $0.getRecentlyAdded() }
             return try await encodeAndDecode(items)
         }
 
@@ -314,6 +326,153 @@ class APIClient: ObservableObject {
 
         print("❌ [APIClient] Unhandled Plex route: \(subpath)")
         throw APIError.invalidURL
+    }
+
+    // MARK: - Plex servers
+
+    /// The server a scoped key (or Plex id) names, the server's own key, and how to mark what it returns.
+    struct PlexTarget {
+        let service: PlexServerService
+        let serverId: String?
+        let key: String
+
+        func scoped(_ item: FlixorKit.PlexMediaItem) -> FlixorKit.PlexMediaItem { item.scoped(to: serverId, service: service) }
+        func scoped(_ items: [FlixorKit.PlexMediaItem]) -> [FlixorKit.PlexMediaItem] { items.map(scoped) }
+    }
+
+    func plexTarget(_ keyOrId: String) throws -> PlexTarget {
+        // A key that came through a path may have its colon escaped ("server%3A102").
+        let keyOrId = keyOrId.removingPercentEncoding ?? keyOrId
+        guard let found = FlixorCore.shared.plexPool.resolve(keyOrId) else {
+            let name = FlixorCore.shared.plexPool.name(of: PlexRef.split(keyOrId).serverId) ?? "Plex"
+            throw APIError.serverError(String(localized: "\(name) is not connected"))
+        }
+        return PlexTarget(service: found.service, serverId: found.serverId, key: found.ratingKey)
+    }
+
+    /// The targets of comma-separated keys: a Home row shared by libraries of several servers.
+    /// A server that is gone is left out as long as one is there.
+    func plexTargets(_ keys: String) throws -> [PlexTarget] {
+        let list = (keys.removingPercentEncoding ?? keys).split(separator: ",").map(String.init)
+        let targets = list.compactMap { try? plexTarget($0) }
+        return targets.isEmpty ? [try plexTarget(list.first ?? "")] : targets
+    }
+
+    /// What each target returns, the same title on several servers once. One target's items stay as returned.
+    func plexMerged(
+        _ targets: [PlexTarget],
+        order: PlexMerge.Order = .asReturned,
+        _ fetch: @escaping (PlexTarget) async throws -> [FlixorKit.PlexMediaItem]
+    ) async throws -> [FlixorKit.PlexMediaItem] {
+        if targets.count == 1 { return targets[0].scoped(try await fetch(targets[0])) }
+        let results = await concurrentMap(targets) { target -> Result<[FlixorKit.PlexMediaItem], Error> in
+            do { return .success(target.scoped(try await fetch(target))) } catch { return .failure(error) }
+        }
+        let items = results.flatMap { (try? $0.get()) ?? [] }
+        if items.isEmpty, case .failure(let error)? = results.first(where: { (try? $0.get()) == nil }) { throw error }
+        return PlexMerge.merge(items, order: order, facts: FlixorCore.shared.plexPool.factsSnapshot).map(\.item)
+    }
+
+    /// One request on every connected server, waiting for all of them up to the soft deadline, with the
+    /// same title on several servers folded into its best copy. Servers that did not answer in time are
+    /// left out of this answer (PlexServerPool.settled).
+    func plexMerged(
+        order: PlexMerge.Order = .asReturned,
+        _ fetch: @escaping @Sendable (PlexServerService) async throws -> [FlixorKit.PlexMediaItem]
+    ) async -> [FlixorKit.PlexMediaItem] {
+        await plexMergedTitles(order: order, fetch).map(\.item)
+    }
+
+    /// What a request to every server has brought so far, in the shape a screen decodes.
+    struct PlexSnapshot<Item> {
+        let items: [Item]
+        /// No server answered.
+        let failed: Bool
+        let isComplete: Bool
+    }
+
+    /// A search on every connected server: first what the quick servers found, then again each time
+    /// a slower one answers. What was already listed keeps its place; new titles follow it.
+    func plexSearchSnapshots<Item: Decodable>(query: String, type: Int?) -> AsyncStream<PlexSnapshot<Item>> {
+        let pool = FlixorCore.shared.plexPool
+        let facts = pool.factsSnapshot
+        let source = pool.stream { server in
+            try await server.service.search(query: query, type: type).map { $0.scoped(to: server.id, service: server.service) }
+        }
+        return AsyncStream { continuation in
+            let task = Task { @MainActor in
+                var order = PlexStableOrder()
+                for await partial in source {
+                    guard partial.isComplete || !partial.succeeded.isEmpty else { continue }
+                    let titles = order.arrange(PlexMerge.merge(partial.items.map(\.item), facts: facts))
+                    let items: [Item] = (try? await self.encodeAndDecode(titles.map(\.item))) ?? []
+                    continuation.yield(PlexSnapshot(items: items, failed: partial.succeeded.isEmpty, isComplete: partial.isComplete))
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// The libraries of every connected server in the viewer's order, keys scoped.
+    func plexLibraries() async throws -> [FlixorKit.PlexLibrary] {
+        let pool = FlixorCore.shared.plexPool
+        let named = pool.showsServerNames
+        let partial = await pool.settled { handle in
+            try await handle.service.getLibraries().map { $0.scoped(to: handle.id, label: named ? handle.name : nil) }
+        }
+        if partial.succeeded.isEmpty, !partial.failed.isEmpty { throw APIError.serverError(String(localized: "No Plex server answered")) }
+        return partial.items.map(\.item)
+    }
+
+    /// The collections of every connected server, largest first; the same name on two servers is one entry.
+    func plexCollections() async throws -> [PlexMergedCollection] {
+        let pool = FlixorCore.shared.plexPool
+        let partial = await pool.settled { handle in
+            try await handle.service.getAllCollections().map { $0.scoped(to: handle.id, service: handle.service) }
+        }
+        if partial.succeeded.isEmpty, !partial.failed.isEmpty { throw APIError.serverError(String(localized: "No Plex server answered")) }
+        return PlexMerge.collections(partial.items)
+            .filter { $0.childCount > 0 }
+            .sorted { $0.childCount > $1.childCount }
+    }
+
+    /// What a collection holds: each server's part, the same title folded into its best copy.
+    /// `keys` are scoped collection keys (PlexMergedCollection.keys, or one key).
+    func plexCollectionItems(keys: [String], size: Int? = nil) async throws -> [FlixorKit.PlexMediaItem] {
+        let pool = FlixorCore.shared.plexPool
+        var items: [FlixorKit.PlexMediaItem] = []
+        var firstError: Error?
+        for key in keys {
+            do {
+                let target = try plexTarget(key)
+                items += target.scoped(try await target.service.getCollectionItems(ratingKey: target.key, size: size))
+            } catch {
+                firstError = firstError ?? error
+            }
+        }
+        if items.isEmpty, let firstError { throw firstError }
+        return PlexMerge.merge(items, facts: pool.factsSnapshot).map(\.item)
+    }
+
+    func plexMergedTitles(
+        order: PlexMerge.Order = .asReturned,
+        _ fetch: @escaping @Sendable (PlexServerService) async throws -> [FlixorKit.PlexMediaItem]
+    ) async -> [PlexMergedTitle] {
+        await plexMergedTitles(order: order) { (server: PlexServerHandle) in try await fetch(server.service) }
+    }
+
+    /// The same, for a request that needs to know which server it is asking.
+    func plexMergedTitles(
+        order: PlexMerge.Order = .asReturned,
+        _ fetch: @escaping @Sendable (PlexServerHandle) async throws -> [FlixorKit.PlexMediaItem]
+    ) async -> [PlexMergedTitle] {
+        let pool = FlixorCore.shared.plexPool
+        let facts = pool.factsSnapshot
+        let partial = await pool.settled { handle in
+            try await fetch(handle).map { $0.scoped(to: handle.id, service: handle.service) }
+        }
+        return PlexMerge.merge(partial.items.map(\.item), order: order, facts: facts)
     }
 
     // MARK: - TMDB Routing
@@ -823,10 +982,6 @@ class APIClient: ObservableObject {
 
         // Handle Plex progress reporting
         if path == "/api/plex/progress" {
-            guard let plexServer = FlixorCore.shared.plexServer else {
-                throw APIError.serverError(String(localized: "No Plex server connected"))
-            }
-
             // Decode the progress request body
             if let body = body {
                 let encoder = JSONEncoder()
@@ -837,7 +992,11 @@ class APIClient: ObservableObject {
                     let duration = json["duration"] as? Int ?? 0
                     let state = json["state"] as? String ?? "stopped"
 
-                    try await plexServer.reportProgress(ratingKey: ratingKey, time: time, duration: duration, state: state)
+                    // The rating key may be scoped: progress goes to the server that is playing.
+                    let target = try plexTarget(ratingKey)
+                    try await target.service.reportProgress(ratingKey: target.key, time: time, duration: duration, state: state)
+                    // The other servers that have the title learn where it was left (PlexWatchSync).
+                    FlixorCore.shared.plexWatchSync.reported(key: ratingKey, timeMs: time, durationMs: duration, state: state)
                 }
             }
 
@@ -854,21 +1013,22 @@ class APIClient: ObservableObject {
             guard !isStremioOnlyMode else {
                 throw APIError.serverError(String(localized: "Plex is not used in Stremio-only mode"))
             }
-            guard let plexServer = FlixorCore.shared.plexServer else {
-                throw APIError.serverError(String(localized: "No Plex server connected"))
-            }
             guard let body,
                   let json = try JSONSerialization.jsonObject(with: try JSONEncoder().encode(body)) as? [String: Any],
                   let ratingKey = (json["ratingKey"] as? String) ?? (json["ratingKey"] as? Int).map(String.init),
                   !ratingKey.isEmpty else {
                 throw APIError.invalidURL
             }
-            if path == "/api/plex/scrobble" {
-                try await plexServer.markWatched(ratingKey: ratingKey)
+            // On the title's own server, then on the others that have it.
+            let target = try plexTarget(ratingKey)
+            let watched = path == "/api/plex/scrobble"
+            if watched {
+                try await target.service.markWatched(ratingKey: target.key)
             } else {
-                try await plexServer.markUnwatched(ratingKey: ratingKey)
+                try await target.service.markUnwatched(ratingKey: target.key)
             }
-            await plexServer.invalidateWatchStateCache(ratingKeys: [ratingKey])
+            await target.service.invalidateWatchStateCache(ratingKeys: [target.key])
+            FlixorCore.shared.plexWatchSync.marked(watched ? .watched : .unwatched, key: ratingKey)
             return try await encodeAndDecode(EmptyResponse())
         }
 

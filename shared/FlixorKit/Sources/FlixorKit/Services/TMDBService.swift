@@ -102,6 +102,19 @@ public class TMDBService {
         }
     }
 
+    /// Whether TMDB rejects the API key. An unreachable server doesn't count.
+    public func refusesKey() async -> Bool {
+        struct Answer: Codable {}
+        do {
+            let _: Answer = try await get(path: "/configuration", ttl: 0, skipLanguage: true)
+            return false
+        } catch TMDBError.httpError(statusCode: 401) {
+            return true
+        } catch {
+            return false
+        }
+    }
+
     // MARK: - Image URLs
 
     /// Get poster URL

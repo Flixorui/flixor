@@ -5,6 +5,7 @@
 //  Billboard hero banner component
 //
 
+import FlixorKit
 import SwiftUI
 
 // MARK: - Billboard Image Cache
@@ -428,8 +429,7 @@ extension BillboardView {
             }
             return nil
         }
-        if item.id.hasPrefix("plex:") {
-            let rk = String(item.id.dropFirst(5))
+        if let rk = PlexRef.scopedKey(of: item.id) {
             struct PlexMeta: Codable { let type: String?; let Guid: [PlexGuid]? }
             struct PlexGuid: Codable { let id: String? }
             let meta: PlexMeta = try await APIClient.shared.get("/api/plex/metadata/\(rk)")

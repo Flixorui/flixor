@@ -52,6 +52,31 @@ class ProfileSettings: ObservableObject {
         didSet { defaults.showCollectionRows = showCollectionRows }
     }
 
+    /// Home: the next episodes of shows being watched, as a row of their own.
+    @Published var showOnDeckRow: Bool {
+        didSet { defaults.showOnDeckRow = showOnDeckRow }
+    }
+
+    /// Details: the trailer button beside Play.
+    @Published var showTrailerButton: Bool {
+        didSet { defaults.showTrailerButton = showTrailerButton }
+    }
+
+    /// Details: 4K, HDR, Dolby Vision and Atmos badges for titles in the library.
+    @Published var showQualityBadges: Bool {
+        didSet { defaults.showQualityBadges = showQualityBadges }
+    }
+
+    /// Continue Watching: the bar and time left on Landscape cards.
+    @Published var continueWatchingShowsProgress: Bool {
+        didSet { defaults.continueWatchingShowsProgress = continueWatchingShowsProgress }
+    }
+
+    /// Home: a soft wash of the hero's colors behind the page.
+    @Published var ambientBackground: Bool {
+        didSet { defaults.ambientBackground = ambientBackground }
+    }
+
     @Published var hiddenCollectionKeys: [String] {
         didSet { defaults.hiddenCollectionKeys = hiddenCollectionKeys }
     }
@@ -336,6 +361,11 @@ class ProfileSettings: ObservableObject {
         self.showWatchlist = defaults.showWatchlist
         self.showCollectionRows = defaults.showCollectionRows
         self.hiddenCollectionKeys = defaults.hiddenCollectionKeys
+        self.showOnDeckRow = defaults.showOnDeckRow
+        self.showTrailerButton = defaults.showTrailerButton
+        self.showQualityBadges = defaults.showQualityBadges
+        self.continueWatchingShowsProgress = defaults.continueWatchingShowsProgress
+        self.ambientBackground = defaults.ambientBackground
         self.showHeroSection = defaults.showHeroSection
         self.heroAutoRotate = defaults.heroAutoRotate
         self.showContinueWatching = defaults.showContinueWatching
@@ -437,6 +467,11 @@ class ProfileSettings: ObservableObject {
         showWatchlist = defaults.showWatchlist
         showCollectionRows = defaults.showCollectionRows
         hiddenCollectionKeys = defaults.hiddenCollectionKeys
+        showOnDeckRow = defaults.showOnDeckRow
+        showTrailerButton = defaults.showTrailerButton
+        showQualityBadges = defaults.showQualityBadges
+        continueWatchingShowsProgress = defaults.continueWatchingShowsProgress
+        ambientBackground = defaults.ambientBackground
         showHeroSection = defaults.showHeroSection
         heroAutoRotate = defaults.heroAutoRotate
         showContinueWatching = defaults.showContinueWatching

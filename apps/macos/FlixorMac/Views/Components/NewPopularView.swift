@@ -29,11 +29,7 @@ struct NewPopularView: View {
                         },
                         onMoreInfo: {
                             navigateToDetails(hero.id, mediaType: hero.mediaType)
-                        },
-                        onMyList: {
-                            // TODO: Add to watchlist
-                        },
-                        isInMyList: false
+                        }
                     )
                 }
 
@@ -77,6 +73,9 @@ struct NewPopularView: View {
         .onChange(of: viewModel.activeTab) { _ in
             Task { await viewModel.loadIfNeeded() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .tmdbLanguageDidChange)) { _ in
+            Task { await viewModel.reloadAll() }
+        }
         // Content type only filters rows in this view, so it needs no reload.
         .onChange(of: viewModel.period) { _ in
             Task { await viewModel.load() }
@@ -90,7 +89,7 @@ struct NewPopularView: View {
             return !viewModel.recentlyAdded.isEmpty || !viewModel.popularPlex.isEmpty
                 || !viewModel.trendingMovies.isEmpty || !viewModel.trendingShows.isEmpty
         case .top10:
-            return !viewModel.top10.isEmpty
+            return !viewModel.top10Sections.isEmpty
         case .comingSoon:
             return !viewModel.upcoming.isEmpty
         case .worthWait:
@@ -189,24 +188,26 @@ struct NewPopularView: View {
     }
 
     private var top10Content: some View {
-        VStack(alignment: .leading, spacing: DS.Space.s24) {
-            Text("Top 10 \(viewModel.period.localizedRawValue)")
-                .font(.flixor(.title1, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, horizontalPadding)
-
-            if !viewModel.top10.isEmpty {
-                Top10GridView(items: viewModel.top10) { id, mediaType in
-                    navigateToDetails(id, mediaType: mediaType)
+        // The two Trakt charts, then the streaming service charts from Settings (Top 10 Lists).
+        let sections = viewModel.top10Sections
+        return VStack(alignment: .leading, spacing: DS.Space.s40) {
+            ForEach(sections) { section in
+                if section.id.hasPrefix("np-top-") || section.id.hasPrefix("\(StreamingAvailabilityStore.rowIdPrefix)top-") {
+                    TopTenRow(section: section) { navigateToDetails($0.id, mediaType: $0.type == "show" ? "tv" : "movie") }
+                } else {
+                    PosterSectionRow(section: section) { navigateToDetails($0.id, mediaType: $0.type == "show" ? "tv" : "movie") }
                 }
-                .padding(.horizontal, horizontalPadding)
-            } else {
+            }
+            if sections.isEmpty {
                 Text("No top 10 content available")
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, horizontalPadding)
             }
         }
         .padding(.bottom, DS.Space.s32)
+        .onReceive(NotificationCenter.default.publisher(for: StreamingAvailabilityStore.didUpdateNotification)) { _ in
+            viewModel.showSavedServiceCharts()
+        }
     }
 
     private var comingSoonContent: some View {
@@ -365,66 +366,6 @@ struct NewPopularView: View {
             viewedLeafCount: nil
         )
         router.newPopularPath.append(PlayerDestination.plex(item))
-    }
-}
-
-// MARK: - Top 10 Grid Component
-
-private struct Top10GridView: View {
-    let items: [DisplayMediaItem]
-    let onTap: (String, String) -> Void
-
-    var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 5), spacing: 16) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                Top10Card(item: item, rank: index + 1) {
-                    onTap(item.id, item.mediaType)
-                }
-            }
-        }
-    }
-}
-
-private struct Top10Card: View {
-    let item: DisplayMediaItem
-    let rank: Int
-    let onTap: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: onTap) {
-            ZStack(alignment: .topLeading) {
-                // Poster Image
-                if let imageURL = item.imageURL {
-                    CachedAsyncImage(url: imageURL)
-                        .aspectRatio(2/3, contentMode: .fill)
-                        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.r12))
-                } else {
-                    RoundedRectangle(cornerRadius: DS.Radius.r12)
-                        .fill(Color.gray.opacity(0.3))
-                        .aspectRatio(2/3, contentMode: .fit)
-                }
-
-                // Rank number overlay
-                Text("\(rank)")
-                    .font(.system(size: 72, weight: .black))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.8), radius: 4, x: 2, y: 2)
-                    .padding(DS.Space.s16)
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius: DS.Radius.r12)
-                    .stroke(Color.white.opacity(isHovered ? 0.9 : 0.15), lineWidth: isHovered ? 2 : 1)
-            )
-            .shadow(color: .black.opacity(isHovered ? 0.5 : 0.2), radius: isHovered ? 12 : 6, y: isHovered ? 6 : 3)
-            .scaleEffect(isHovered ? 1.05 : 1.0)
-            .animation(DS.Motion.spring, value: isHovered)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            isHovered = hovering
-        }
     }
 }
 

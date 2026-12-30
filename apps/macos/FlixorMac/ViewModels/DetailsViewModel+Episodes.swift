@@ -27,11 +27,14 @@ extension DetailsViewModel {
     }
 
     private var plexShowKeyFromPlayableId: String? {
-        guard let pid = playableId, pid.hasPrefix("plex:") else { return nil }
-        return pid.split(separator: ":").last.map(String.init)
+        playableId.flatMap { PlexRef.scopedKey(of: $0) }
     }
 
-    private func loadPlexSeasons(showKey: String) async {
+    func loadPlexSeasons(showKey: String, keepSelection: Bool = false) async {
+        let pool = FlixorCore.shared.plexPool
+        let linked = pool.siblings(of: showKey)
+        let token = loadToken
+        isLoadingPlexSeasons = true
         do {
             // Backend returns MediaContainer directly (not wrapped)
             struct MC: Codable {
@@ -40,6 +43,15 @@ extension DetailsViewModel {
             }
             struct M: Codable { let ratingKey: String; let title: String; let index: Int?; let thumb: String?; let leafCount: Int?; let viewedLeafCount: Int? }
             let ch: MC = try await api.get("/api/plex/dir/library/metadata/\(showKey)/children")
+            // A title opened in place since has its own load.
+            guard token == loadToken else { return }
+            // The show was found on another server while this was loading: list the seasons of both.
+            if pool.siblings(of: showKey) != linked {
+                await loadPlexSeasons(showKey: showKey, keepSelection: keepSelection)
+                return
+            }
+            // From here a server that joins loads the list again (apply(copies:of:)).
+            isLoadingPlexSeasons = false
             let list = ch.Metadata ?? []
             let ss = list.map { m in
                 // Parse season number from title if index is missing (e.g., "Season 1" -> 1)
@@ -52,16 +64,18 @@ extension DetailsViewModel {
             }
             plexSeasonInfo = info
             seasons = ss
-            selectedSeasonKey = ss.first?.id
-            currentSeasonNumber = ss.first?.number
+            let shown = (keepSelection ? ss.first { $0.id == selectedSeasonKey } : nil) ?? ss.first
+            selectedSeasonKey = shown?.id
+            currentSeasonNumber = shown?.number
 
             async let deck: Void = loadPlexOnDeck(showKey: showKey)
-            await loadPlexEpisodes(seasonKey: ss.first?.id, seasonNumber: ss.first?.number)
-            // Fetch technical details from first episode of first season
+            await loadPlexEpisodes(seasonKey: shown?.id, seasonNumber: shown?.number)
+            // Fetch technical details from first episode of the season
             await fetchTechnicalDetailsFromFirstEpisode()
             _ = await deck
         } catch {
             print("❌ [loadPlexSeasons] Failed: \(error)")
+            isLoadingPlexSeasons = false
             loadHadPartialFailure = true
         }
     }
@@ -74,12 +88,16 @@ extension DetailsViewModel {
 
     private func loadPlexOnDeck(showKey: String) async {
         struct MC: Codable { let Metadata: [M]? }
-        struct M: Codable { let ratingKey: String; let title: String; let index: Int? }
+        struct M: Codable {
+            let ratingKey: String; let title: String; let index: Int?; let parentIndex: Int?; let viewOffset: Int?; let duration: Int?; let summary: String?
+        }
         guard let od: MC = try? await api.get("/api/plex/dir/library/metadata/\(showKey)/onDeck") else { return }
         guard plexShowKeyFromPlayableId == showKey else { return }
         if let ep = od.Metadata?.first {
             let image = ImageService.shared.plexImageURL(path: ep.ratingKey, width: 600, height: 338) // best-effort
-            onDeck = Episode(id: "plex:\(ep.ratingKey)", title: ep.title, overview: nil, image: image, durationMin: nil, progressPct: nil, viewOffset: nil, seasonNumber: nil, episodeNumber: ep.index)
+            onDeck = Episode(id: PlexRef.prefixed(ep.ratingKey), title: ep.title, overview: ep.summary, image: image,
+                             durationMin: ep.duration.map { $0 / 60_000 }, progressPct: nil, viewOffset: ep.viewOffset,
+                             seasonNumber: ep.parentIndex, episodeNumber: ep.index)
         } else if onDeck != nil {
             onDeck = nil
         }
@@ -104,6 +122,8 @@ extension DetailsViewModel {
             return "\(tid):\(sNum)"
         }()
         let token = loadToken
+        let pool = FlixorCore.shared.plexPool
+        let linked = pool.siblings(of: seasonKey)
         let cachedStills = stillsKey.flatMap { tmdbStillsCache[$0] }
         let fetchesStills = stillsKey != nil && cachedStills == nil
         let tid = tmdbId
@@ -156,6 +176,11 @@ extension DetailsViewModel {
                 }
             }
         }
+        // The season was found on another server meanwhile: list the episodes of both.
+        if token == loadToken, pool.siblings(of: seasonKey) != linked, isSeason || selectedSeasonKey == seasonKey {
+            await loadPlexEpisodes(seasonKey: seasonKey, seasonNumber: seasonNumber)
+            return
+        }
         if failed && token == loadToken {
             loadHadPartialFailure = true
             print("❌ [loadPlexEpisodes] Failed to load episodes for season: \(seasonKey)")
@@ -201,7 +226,7 @@ extension DetailsViewModel {
                 guard let o = e.viewOffset else { return nil }
                 return Int(round((Double(o)/Double(d))*100))
             }()
-            return Episode(id: "plex:\(e.ratingKey)", title: e.title, overview: e.summary, image: url, durationMin: dur, progressPct: pct, viewOffset: e.viewOffset, seasonNumber: seasonNumber, episodeNumber: e.index)
+            return Episode(id: PlexRef.prefixed(e.ratingKey), title: e.title, overview: e.summary, image: url, durationMin: dur, progressPct: pct, viewOffset: e.viewOffset, seasonNumber: seasonNumber, episodeNumber: e.index)
         }
         episodes = eps
         if episodesLoading { episodesLoading = false }
@@ -261,13 +286,11 @@ extension DetailsViewModel {
             return
         }
 
-        guard let firstEpisode = episodes.first,
-              firstEpisode.id.hasPrefix("plex:") else {
+        guard let ratingKey = episodes.first.flatMap({ PlexRef.scopedKey(of: $0.id) }) else {
             print("⚠️ [fetchTechnicalDetailsFromFirstEpisode] First episode is not from Plex")
             return
         }
 
-        let ratingKey = firstEpisode.id.replacingOccurrences(of: "plex:", with: "")
         let token = loadToken
 
         do {

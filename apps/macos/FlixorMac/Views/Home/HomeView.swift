@@ -29,9 +29,9 @@ struct HomeView: View {
         metrics.posterWidth(designWidth: 160, storedSize: profileSettings.posterSize)
     }
 
-    /// The carousel fades into a flat page color, so the page can't tint.
+    /// The carousel fades into a flat page color, so with it the wash starts below (CarouselAmbientWash).
     @ViewBuilder private var homeBackground: some View {
-        if heroIsFullBleed {
+        if heroIsFullBleed || !profileSettings.ambientBackground {
             theme.background.ignoresSafeArea()
         } else {
             HomeHeroBackground(hero: viewModel.hero)
@@ -137,8 +137,14 @@ struct HomeView: View {
             // Stream playback wrote progress; reloaded once the player closes.
             viewModel.localWatchHistoryChanged()
         }
-        .onChange(of: profileSettings.heroLayout) { _ in
-            // The carousel doesn't show hero colors, so they may not be loaded yet.
+        .onChange(of: profileSettings.showOnDeckRow) { _ in
+            viewModel.registerContinueWatchingRow()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .tmdbLanguageDidChange)) { _ in
+            Task { await viewModel.refresh() }
+        }
+        .onChange(of: profileSettings.ambientBackground) { _ in
+            // Colors aren't loaded while the page doesn't show them.
             viewModel.updateHeroColorsForCurrentItem()
         }
     }
@@ -170,6 +176,11 @@ struct HomeView: View {
                 if viewModel.isInitialLoadComplete && network.isOnline && rows.isEmpty {
                     emptyStateCard
                         .padding(.bottom, DS.Space.s40)
+                }
+            }
+            .background(alignment: .top) {
+                if heroIsFullBleed, profileSettings.ambientBackground, !theme.pureBlack {
+                    CarouselAmbientWash(hero: viewModel.hero, top: metrics.homeCarouselHeight)
                 }
             }
             .background(TabScrollObserver(tab: .home))
@@ -608,6 +619,29 @@ private struct HomeHeroBackground: View {
     }
 }
 
+/// With the carousel: the hero's colors behind the rows. It scrolls with the page and
+/// starts clear under the hero, which fades into the flat page color.
+private struct CarouselAmbientWash: View {
+    @ObservedObject var hero: HomeHeroState
+    let top: CGFloat
+
+    var body: some View {
+        if let colors = hero.colors {
+            VStack(spacing: 0) {
+                Color.clear.frame(height: top)
+                LinearGradient(colors: [.clear, Color(hex: colors.topLeft)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 420)
+                LinearGradient(colors: [Color(hex: colors.topLeft), Color(hex: colors.bottomLeft)], startPoint: .top, endPoint: .bottom)
+            }
+            .opacity(0.34)
+            .animation(DS.Motion.cinematic, value: colors.topLeft)
+            .transition(.opacity)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
 /// Tells the view model when Home is the selected tab, when the app is active
 /// and when a player opens or closes. Kept out of HomeView so tab switches
 /// don't re-render the page.
@@ -684,26 +718,6 @@ struct ContinueWatchingSection: View {
             LandscapeCard(item: item, width: 420, onTap: {
                 onTap(item)
             }, showProgressBar: true)
-        }
-    }
-}
-
-// MARK: - On Deck Section
-
-struct OnDeckSection: View {
-    @ObservedObject var viewModel: HomeViewModel
-
-    var body: some View {
-        CarouselRow(
-            title: String(localized: "On Deck"),
-            items: viewModel.onDeckItems,
-            itemWidth: 420,
-            spacing: 16,
-            rowHeight: (420 * 0.5) + 56
-        ) { item in
-            LandscapeCard(item: item, width: 420) {
-                viewModel.showItemDetails(item)
-            }
         }
     }
 }

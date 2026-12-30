@@ -431,6 +431,15 @@ final class ImageCache: @unchecked Sendable {
         }
     }
 
+    /// Bytes on disk. Lists the whole folder, so don't call it on the main thread.
+    func diskSize() -> Int {
+        let files = diskCacheURL.flatMap {
+            try? fileManager.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.fileSizeKey])
+        } ?? []
+        return files.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) }
+    }
+
+    /// Memory and disk. Deletes many files, so don't call it on the main thread.
     func clear() {
         memory.removeAllObjects()
 
@@ -635,6 +644,13 @@ final class ResolvedArtworkCache {
         return await task.value
     }
 
+    /// Forgets every choice, so each title's artwork is looked up again.
+    func clear() {
+        entries = [:]
+        failed = []
+        scheduleSave()
+    }
+
     private static func loadEntries() -> [String: Entry] {
         guard let fileURL,
               let data = try? Data(contentsOf: fileURL),
@@ -681,10 +697,13 @@ enum ArtworkLookup {
     /// The cache key, or nil for items with nothing to look up.
     static func key(_ kind: Kind, for item: MediaItem) -> String? {
         guard let subject = subject(kind, for: item) else { return nil }
-        if subject.hasPrefix("tmdb:") { return "\(kind.rawValue):\(subject)" }
+        // A title's main poster is in the metadata language.
+        let language = TMDBConfiguration.applied.language
+        let name = kind == .poster && language != "en-US" ? "\(kind.rawValue).\(language)" : kind.rawValue
+        if subject.hasPrefix("tmdb:") { return "\(name):\(subject)" }
         // Plex rating keys are per server.
         let server = FlixorCore.shared.currentServer?.id ?? "-"
-        return "\(kind.rawValue):\(server):\(subject)"
+        return "\(name):\(server):\(subject)"
     }
 
     /// Already-resolved URL, without a lookup. Safe to call while building a view.
@@ -696,9 +715,8 @@ enum ArtworkLookup {
         guard let key = key(kind, for: item), let subject = subject(kind, for: item) else { return nil }
         // The server the key was built for; its answer is dropped if the server changes meanwhile.
         let serverID = FlixorCore.shared.currentServer?.id
-        let plexServer = FlixorCore.shared.plexServer
         return await ResolvedArtworkCache.shared.resolve(key) {
-            guard let ref = try await tmdbRef(subject: subject, showForSeasons: kind == .backdrop, plexServer: plexServer) else {
+            guard let ref = try await tmdbRef(subject: subject, showForSeasons: kind == .backdrop) else {
                 return try answer(nil, subject: subject, serverID: serverID)
             }
             let url: URL?
@@ -725,12 +743,10 @@ enum ArtworkLookup {
         if item.id.hasPrefix("tmdb:") { return item.id }
         if item.type == "episode", let showKey = item.grandparentRatingKey { return showKey }
         if kind == .backdrop, item.type == "season", let showKey = item.parentRatingKey { return showKey }
-        if item.id.hasPrefix("plex:") { return String(item.id.dropFirst(5)) }
-        if !item.id.isEmpty, item.id.allSatisfy({ $0.isNumber }) { return item.id }
-        return nil
+        return PlexPlaybackSource.scopedKey(of: item.id)
     }
 
-    private static func tmdbRef(subject: String, showForSeasons: Bool, plexServer: PlexServerService?) async throws -> TMDBRef? {
+    private static func tmdbRef(subject: String, showForSeasons: Bool) async throws -> TMDBRef? {
         if subject.hasPrefix("tmdb:") {
             let parts = subject.split(separator: ":")
             guard parts.count == 3, let id = Int(parts[2]) else { return nil }
@@ -738,14 +754,14 @@ enum ArtworkLookup {
         }
 
         // Not connected yet is not an answer; don't remember it.
-        guard let plexServer else { throw CancellationError() }
-        let meta = try await plexServer.getMetadata(ratingKey: subject)
+        guard let target = try? APIClient.shared.plexTarget(subject) else { throw CancellationError() }
+        let meta = target.scoped(try await target.service.getMetadata(ratingKey: target.key))
 
         if meta.type == "episode", let showKey = meta.grandparentRatingKey {
-            return try await tmdbRef(subject: showKey, showForSeasons: showForSeasons, plexServer: plexServer)
+            return try await tmdbRef(subject: showKey, showForSeasons: showForSeasons)
         }
         if showForSeasons, meta.type == "season", let showKey = meta.parentRatingKey {
-            return try await tmdbRef(subject: showKey, showForSeasons: showForSeasons, plexServer: plexServer)
+            return try await tmdbRef(subject: showKey, showForSeasons: showForSeasons)
         }
 
         guard let guid = meta.guids.first(where: { $0.contains("tmdb://") || $0.contains("themoviedb://") }),

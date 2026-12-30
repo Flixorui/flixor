@@ -24,7 +24,8 @@ struct DownloadButton: View {
     @State private var isHovered = false
 
     private var globalKey: String {
-        "\(serverId):\(ratingKey)"
+        let source = DownloadManager.source(of: ratingKey, serverId: serverId)
+        return "\(source.serverId):\(source.ratingKey)"
     }
 
     private var downloadState: DownloadButtonState {
@@ -241,7 +242,8 @@ struct CompactDownloadButton: View {
     @State private var isHovered = false
 
     private var globalKey: String {
-        "\(serverId):\(ratingKey)"
+        let source = DownloadManager.source(of: ratingKey, serverId: serverId)
+        return "\(source.serverId):\(source.ratingKey)"
     }
 
     private var isDownloaded: Bool {
@@ -364,7 +366,8 @@ struct DetailsDownloadButton: View {
     @State private var isHovered = false
 
     private var globalKey: String {
-        "\(serverId):\(ratingKey)"
+        let source = DownloadManager.source(of: ratingKey, serverId: serverId)
+        return "\(source.serverId):\(source.ratingKey)"
     }
 
     private var isDownloaded: Bool {
@@ -514,17 +517,17 @@ struct EpisodeDownloadButton: View {
 
     /// Clean rating key without plex: prefix
     private var cleanRatingKey: String {
-        ratingKey.hasPrefix("plex:") ? String(ratingKey.dropFirst(5)) : ratingKey
+        PlexRef.scopedKey(ratingKey)
     }
 
     /// Clean show rating key without plex: prefix
     private var cleanShowRatingKey: String? {
-        guard let key = showRatingKey else { return nil }
-        return key.hasPrefix("plex:") ? String(key.dropFirst(5)) : key
+        showRatingKey.map { PlexRef.scopedKey($0) }
     }
 
     private var globalKey: String {
-        "\(serverId):\(cleanRatingKey)"
+        let source = DownloadManager.source(of: cleanRatingKey, serverId: serverId)
+        return "\(source.serverId):\(source.ratingKey)"
     }
 
     private var isDownloaded: Bool {

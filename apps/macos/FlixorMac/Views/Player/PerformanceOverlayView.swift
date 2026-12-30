@@ -17,7 +17,7 @@ struct PerformanceOverlayContainer: View {
         if let stats = model.stats {
             VStack {
                 HStack {
-                    PerformanceOverlayView(stats: stats)
+                    PerformanceOverlayView(stats: stats, nowPlaying: model.nowPlaying)
                         .padding(.leading, DS.Space.s20)
                         .padding(.top, DS.Space.s60)
                     Spacer()
@@ -30,8 +30,26 @@ struct PerformanceOverlayContainer: View {
 
 struct PerformanceOverlayView: View {
     let stats: PerformanceStats
+    var nowPlaying = NowPlayingInfo()
 
     var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.s12) {
+            if !nowPlaying.lines.isEmpty {
+                // The same lines as at the top of the player's settings menu.
+                VStack(alignment: .leading, spacing: DS.Space.s6) {
+                    SectionHeader(icon: "play.rectangle", title: "Now Playing")
+                    ForEach(nowPlaying.lines) { StatRow(label: LocalizedStringKey($0.label), value: $0.value) }
+                }
+                .frame(maxWidth: 460, alignment: .leading)
+            }
+            measurements
+        }
+        .padding(DS.Space.s12)
+        .background(Color.black.opacity(0.8))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.r8))
+    }
+
+    private var measurements: some View {
         HStack(alignment: .top, spacing: DS.Space.s24) {
             // Left column
             VStack(alignment: .leading, spacing: DS.Space.s10) {
@@ -111,9 +129,6 @@ struct PerformanceOverlayView: View {
                 }
             }
         }
-        .padding(DS.Space.s12)
-        .background(Color.black.opacity(0.8))
-        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.r8))
     }
 }
 

@@ -3,15 +3,26 @@
 //  FlixorMac
 //
 //  Which engine plays films, episodes and Live TV, and makes the seek previews and X-Ray's
-//  pictures. AetherEngine is the default; MPV stays behind a hidden setting until it is removed:
-//    defaults write com.flixor.mac playerBackend MPV
+//  pictures. AetherEngine is the default; MPV can be chosen in Settings > Player. Before
+//  macOS 26 the player also offers MPV for a title AetherEngine can't play, never by itself.
 //
 
 import Foundation
 
-enum PlayerBackend: String {
-    case mpv = "MPV"
+enum PlayerBackend: String, CaseIterable, Identifiable {
     case aether = "AetherEngine"
+    case mpv = "MPV"
+
+    var id: String { rawValue }
+
+    /// Older macOS versions lack parts of the system player AetherEngine builds on.
+    static var offersMPVFallback: Bool {
+        #if FLIXOR_PLAYER_TEST
+        if UserDefaults.standard.bool(forKey: "testOldMacOS") { return true }
+        #endif
+        if #available(macOS 26, *) { return false }
+        return true
+    }
 
     @MainActor
     func makeEngine() -> PlaybackEngine {
@@ -27,7 +38,8 @@ extension UserDefaults {
     }
 
     var playerBackend: PlayerBackend {
-        string(forKey: Keys.playerBackend).flatMap(PlayerBackend.init) ?? .aether
+        get { string(forKey: Keys.playerBackend).flatMap(PlayerBackend.init) ?? .aether }
+        set { set(newValue.rawValue, forKey: Keys.playerBackend) }
     }
 
     /// AetherEngine only: brings quiet soundtracks up to a normal level. Off by default,

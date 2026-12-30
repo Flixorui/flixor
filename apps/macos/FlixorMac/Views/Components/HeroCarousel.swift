@@ -518,9 +518,7 @@ final class HeroCarouselMetadataStore {
     }
 
     private static func plexKey(for item: MediaItem) -> String? {
-        if item.id.hasPrefix("plex:") { return String(item.id.dropFirst(5)) }
-        if !item.id.isEmpty, item.id.allSatisfy(\.isNumber) { return item.id }
-        return nil
+        PlexPlaybackSource.scopedKey(of: item.id)
     }
 
     private static func fetchImages(_ reference: TMDBReference) async throws -> (backdrop: URL?, logo: URL?) {

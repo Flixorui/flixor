@@ -29,7 +29,7 @@ enum AIRecapService {
     @MainActor private static var cache: [String: AIRecap] = [:]
 
     /// Last watched episode of a show the user is partway through, from local
-    /// watch state and Trakt. nil when not started or finished.
+    /// watch state, Plex and Trakt. nil when not started or finished.
     static func progress(tmdbId: Int, imdbId: String?) async -> RecapProgress? {
         var best: (Int, Int)?
         func consider(_ s: Int, _ e: Int) {
@@ -43,10 +43,7 @@ enum AIRecapService {
             if let s = entry.seasonNumber, let e = entry.episodeNumber { consider(s, e) }
         }
 
-        #if os(tvOS)
-        // The Apple TV keeps its watch state in Plex.
-        if let (s, e) = await StageAskPlexData.lastWatchedEpisode(tmdbId: tmdbId) { consider(s, e) }
-        #endif
+        if let (s, e) = await AskPlexData.lastWatchedEpisode(tmdbId: tmdbId) { consider(s, e) }
 
         let trakt = await FlixorCore.shared.trakt
         var finished = false

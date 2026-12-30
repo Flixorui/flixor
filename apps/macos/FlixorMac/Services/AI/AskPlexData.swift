@@ -1,20 +1,30 @@
 //
-//  StageAskPlexData.swift
-//  FlixorTV
+//  AskPlexData.swift
+//  FlixorMac
 //
-//  The Apple TV's own Plex data for the shared AI files. On the Mac, Ask
-//  Flixor's watchlist and history tools, "why" and recaps read Trakt and the
-//  watch state kept on the Mac; the Apple TV keeps its watch state in Plex, so
-//  without Trakt those came back empty. These functions read the same things
-//  from the Plex server and plex.tv, through FlixorKit's PlexServerService and
-//  the app's APIClient, and are called from small `#if os(tvOS)` hooks in the
-//  shared files (the Mac's behaviour is unchanged).
+//  What Ask Flixor, "why" and recaps read from Plex, so they work without
+//  Trakt: the library by genre and length, the plex.tv watchlist, and what was
+//  watched on any connected server. Shared with the Apple TV app (symlinked
+//  into Stage/Shared/AI), so servers are reached through FlixorKit's pool.
 //
 
 import FlixorKit
 import Foundation
 
-enum StageAskPlexData {
+enum AskPlexData {
+    /// One request on every connected server, the same title on several folded into its best copy.
+    private static func merged(
+        order: PlexMerge.Order = .asReturned,
+        _ fetch: @escaping @Sendable (PlexServerService) async throws -> [FlixorKit.PlexMediaItem]
+    ) async -> [FlixorKit.PlexMediaItem] {
+        let pool = await FlixorCore.shared.plexPool
+        let facts = await pool.factsSnapshot
+        let partial = await pool.settled { server in
+            try await fetch(server.service).map { $0.scoped(to: server.id, service: server.service) }
+        }
+        return PlexMerge.merge(partial.items.map(\.item), order: order, facts: facts).map(\.item)
+    }
+
     // MARK: Library search by genre and length
 
     /// Words in a question that name a genre, beyond the genre's own name.
@@ -43,7 +53,7 @@ enum StageAskPlexData {
         let wantsShort = ["short", "quick", "under", "light"].contains { lower.contains($0) }
         let genreWords = genreWords
         // Every server's libraries; a title on two servers is listed once (its best copy).
-        var items = await APIClient.shared.plexMerged { server in
+        var items = await merged { server in
             var found: [FlixorKit.PlexMediaItem] = []
             for library in try await server.getLibraries() where library.type == "movie" || library.type == "show" {
                 guard let genres = try? await server.getLibraryGenres(key: library.key) else { continue }
@@ -81,7 +91,7 @@ enum StageAskPlexData {
         var row: [String: Any] { ["ref": ref, "title": title, "year": year ?? 0, "type": type] }
     }
 
-    /// The plex.tv watchlist (what My List shows on the Apple TV).
+    /// The plex.tv watchlist.
     static func watchlist() async -> [WatchlistEntry] {
         guard await !isStremioOnly else { return [] }
         guard let response: PlexWatchlistContainer = try? await APIClient.shared.get("/api/plextv/watchlist") else { return [] }
@@ -101,7 +111,7 @@ enum StageAskPlexData {
     /// Continue Watching and recently watched titles from every Plex server, newest first.
     static func history() async -> [HistoryEntry] {
         guard await !isStremioOnly, await FlixorCore.shared.plexServer != nil else { return [] }
-        let items = await APIClient.shared.plexMerged(order: .lastViewed) { server in
+        let items = await merged(order: .lastViewed) { server in
             var items: [FlixorKit.PlexMediaItem] = (try? await server.getContinueWatching().items) ?? []
             for library in try await server.getLibraries() where library.type == "movie" || library.type == "show" {
                 let watched = (try? await server.getLibraryItems(key: library.key, type: library.type == "movie" ? 1 : 4,
@@ -127,10 +137,11 @@ enum StageAskPlexData {
             let media = MediaItem(id: PlexRef.id(ratingKey: key), title: title, type: isEpisode ? "show" : (item.type ?? "movie"), thumb: thumb,
                                   art: isEpisode ? item.grandparentArt : item.art, year: isEpisode ? nil : item.year, rating: nil,
                                   duration: nil, viewOffset: nil, summary: nil, grandparentTitle: nil, grandparentThumb: nil,
-                                  grandparentArt: nil, parentIndex: nil, index: nil)
+                                  grandparentArt: nil, grandparentRatingKey: nil, parentIndex: nil, index: nil, parentRatingKey: nil,
+                                  parentTitle: nil, leafCount: nil, viewedLeafCount: nil)
             let poster = await MainActor.run { ImageService.shared.plexImageURL(path: thumb, width: 120, height: 180) }
             let first: String? = isEpisode ? row["episode"] as? String : item.year.map(String.init)
-            let subtitle = [first, "On your Plex"].compactMap { $0 }.joined(separator: " · ")
+            let subtitle = [first, String(localized: "On your Plex")].compactMap { $0 }.joined(separator: " · ")
             entries.append(HistoryEntry(row: row, card: AskTitleCard(item: media, posterURL: poster, subtitle: subtitle)))
             if entries.count == 25 { break }
         }
@@ -204,7 +215,7 @@ enum StageAskPlexData {
             return best.map { [Reached(season: $0.0, episode: $0.1, finished: false)] } ?? []
         }
         let reached = partial.items.map(\.item)
-        // Finished shows get no recap, as on the Mac.
+        // Finished shows get no recap.
         if reached.contains(where: \.finished) { return nil }
         return reached.map { ($0.season, $0.episode) }.max { $0 < $1 }
     }

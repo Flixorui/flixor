@@ -5,6 +5,8 @@
 //  View model powering the Library / Browse experience.
 //
 
+import Combine
+import FlixorKit
 import Foundation
 import SwiftUI
 
@@ -210,6 +212,9 @@ final class LibraryViewModel: ObservableObject {
     private var offsets: [String: Int] = [:]
     private var totals: [String: Int] = [:]
     private var sectionsLoaded = false
+    private var sectionsWatch: AnyCancellable?
+    /// The tab to open on, while the server that has it is still connecting.
+    private var awaitedTab: String?
     private var collectionsCache: [String: [CollectionEntry]] = [:]
 
     /// Lowercased title and summary for each entry in `items`, same order.
@@ -237,6 +242,7 @@ final class LibraryViewModel: ObservableObject {
         do {
             try await fetchSections()
             sectionsLoaded = true
+            watchSections()
             if activeSection == nil {
                 await selectSectionForFilter()
             }
@@ -245,7 +251,32 @@ final class LibraryViewModel: ObservableObject {
         }
     }
 
+    /// The tabs follow servers that join or leave and libraries switched on or off in Settings.
+    private func watchSections() {
+        guard sectionsWatch == nil else { return }
+        sectionsWatch = FlixorCore.shared.plexPool.$generation.dropFirst().map { _ in () }
+            .merge(with: ProfileSettings.shared.$enabledLibraryKeys.removeDuplicates().dropFirst().map { _ in () })
+            .debounce(for: .milliseconds(400), scheduler: RunLoop.main)
+            .sink { [weak self] in Task { await self?.refreshSections() } }
+    }
+
+    private func refreshSections() async {
+        guard (try? await fetchSections()) != nil, !sections.isEmpty else { return }
+        errorMessage = nil
+        if let tab = awaitedTab, contentTab == .library,
+           let section = sections.first(where: { LibraryScreenSettings.sectionTab($0.id) == tab }) {
+            awaitedTab = nil
+            activeSection = section
+        } else if let current = sections.first(where: { $0.id == activeSection?.id }) {
+            // Its name changes when a second server joins.
+            if current != activeSection { activeSection = current }
+        } else {
+            activeSection = settings.ordered(sections) { $0.id }.first
+        }
+    }
+
     func selectSection(_ section: LibrarySectionSummary) {
+        awaitedTab = nil
         activeSection = section
     }
 
@@ -376,7 +407,8 @@ final class LibraryViewModel: ObservableObject {
             }
             return LibrarySectionSummary(id: lib.key, title: lib.title, kind: kind)
         }
-        sections = mapped.filter { $0.kind != .other }
+        let filter = PlexLibraryFilter(enabledKeys: UserDefaults.standard.enabledLibraryKeys)
+        sections = mapped.filter { $0.kind != .other && filter.shows($0.id) }
         if sections.isEmpty {
             errorMessage = String(localized: "No Plex libraries available. Connect a Plex server in Settings.")
         }
@@ -397,6 +429,7 @@ final class LibraryViewModel: ObservableObject {
                 } else if let match = ordered.first(where: { LibraryScreenSettings.sectionTab($0.id) == tab }) {
                     activeSection = match
                 } else {
+                    awaitedTab = tab
                     activeSection = ordered.first
                 }
             }
@@ -622,9 +655,9 @@ final class LibraryViewModel: ObservableObject {
         var media = metadata.toMediaItem()
 
         // Ensure unique id includes library ratingKey prefix
-        if !media.id.hasPrefix("plex:") {
+        if !PlexRef.isPlex(media.id) {
             media = MediaItem(
-                id: "plex:\(media.id)",
+                id: PlexRef.prefixed(media.id),
                 title: media.title,
                 type: media.type,
                 thumb: media.thumb,

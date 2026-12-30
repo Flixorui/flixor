@@ -10,6 +10,7 @@ import SwiftUI
 
 struct AppearanceSettingsView: View {
     @ObservedObject private var store = AppearanceStore.shared
+    @ObservedObject private var profileSettings = ProfileSettings.shared
 
     private let swatchColumns = [GridItem(.adaptive(minimum: 72, maximum: 96), spacing: DS.Space.s12)]
 
@@ -47,12 +48,23 @@ struct AppearanceSettingsView: View {
                     icon: "circle.lefthalf.filled",
                     iconColor: .gray,
                     title: "Pure Black Background",
-                    subtitle: "True black instead of near-black. Looks best on OLED and mini-LED displays.",
-                    showDivider: false
+                    subtitle: "True black instead of near-black. Looks best on OLED and mini-LED displays."
                 ) {
                     Toggle("", isOn: $store.pureBlack)
                         .labelsHidden()
                         .accessibilityLabel("Pure black background")
+                }
+                SettingsRow(
+                    icon: "paintpalette.fill",
+                    iconColor: .purple,
+                    title: "Ambient Background",
+                    subtitle: store.pureBlack ? "Off while the background is pure black" : "A soft wash of the hero’s colors behind Home",
+                    showDivider: false
+                ) {
+                    Toggle("", isOn: $profileSettings.ambientBackground)
+                        .labelsHidden()
+                        .disabled(store.pureBlack)
+                        .accessibilityLabel("Ambient background")
                 }
             }
 

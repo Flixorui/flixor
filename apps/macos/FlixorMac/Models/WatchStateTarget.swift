@@ -19,6 +19,7 @@
 //  talking to Trakt.
 //
 
+import FlixorKit
 import Foundation
 
 struct WatchStateTarget: Hashable {
@@ -130,7 +131,7 @@ struct WatchStateTarget: Hashable {
         showImdbId: String?,
         showPlexRatingKey: String?
     ) -> WatchStateTarget {
-        let plexKey = episode.id.hasPrefix("plex:") ? String(episode.id.dropFirst(5)) : nil
+        let plexKey = PlexRef.scopedKey(of: episode.id)
         return WatchStateTarget(
             kind: .episode(season: episode.seasonNumber, episode: episode.episodeNumber),
             plexRatingKey: plexKey,
@@ -165,8 +166,8 @@ struct WatchStateTarget: Hashable {
         var imdb: String?
         let id = item.id
 
-        if id.hasPrefix("plex:") {
-            plexKey = String(id.dropFirst(5))
+        if let key = PlexPlaybackSource.scopedKey(of: id) {
+            plexKey = key
         } else if id.hasPrefix("tmdb:") {
             let parts = id.split(separator: ":")
             if parts.count == 3 { tmdb = Int(parts[2]) }
@@ -181,8 +182,6 @@ struct WatchStateTarget: Hashable {
                     tmdb = Int(addonId.split(separator: ":").last ?? "")
                 }
             }
-        } else if !id.isEmpty, id.allSatisfy(\.isNumber) {
-            plexKey = id
         }
 
         guard plexKey != nil || tmdb != nil || imdb != nil else { return nil }
@@ -224,7 +223,7 @@ struct WatchStateTarget: Hashable {
 
     /// Stable key for de-duplicating in-flight actions.
     var actionKey: String {
-        let ids = plexRatingKey.map { "plex:\($0)" }
+        let ids = plexRatingKey.map { PlexRef.prefixed($0) }
             ?? tmdbId.map { "tmdb:\($0)" }
             ?? imdbId.map { "imdb:\($0.lowercased())" }
             ?? "unknown"

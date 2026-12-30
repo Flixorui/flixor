@@ -54,6 +54,31 @@ struct PauseIcon: View {
     }
 }
 
+/// The skip buttons' arrow with the number of seconds in it, where there is a picture of it.
+struct SkipIcon: View {
+    let seconds: Int
+
+    var body: some View {
+        if seconds == -10 {
+            Replay10Icon()
+        } else if seconds == 10 {
+            Forward10Icon()
+        } else {
+            let arrow = seconds < 0 ? "gobackward" : "goforward"
+            let numbered = "\(arrow).\(abs(seconds))"
+            let hasNumber = NSImage(systemSymbolName: numbered, accessibilityDescription: nil) != nil
+            Image(systemName: hasNumber ? numbered : arrow)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .overlay {
+                    if !hasNumber {
+                        Text(verbatim: "\(abs(seconds))").font(.system(size: 10, weight: .bold)).offset(y: 2)
+                    }
+                }
+        }
+    }
+}
+
 struct Replay10Icon: View {
     var body: some View {
         if let nsImage = NSImage(named: "replay10") {

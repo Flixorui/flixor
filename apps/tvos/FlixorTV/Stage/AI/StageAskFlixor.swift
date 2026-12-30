@@ -307,7 +307,6 @@ final class StageAskController: ObservableObject, StageScreen, StageDescribing {
         case .back:
             closeHistory()
         case .newChat:
-            if model.isSending { stopRequested = true }
             model.newConversation()
             showsHistory = false
             rebuild()
@@ -344,7 +343,6 @@ final class StageAskController: ObservableObject, StageScreen, StageDescribing {
             if model.isSending { stop() } else { askForQuestion() }
         case .conversation(let index):
             guard model.conversations.indices.contains(index) else { return }
-            if model.isSending { stopRequested = true }
             model.open(model.conversations[index])
             closeHistory()
         }

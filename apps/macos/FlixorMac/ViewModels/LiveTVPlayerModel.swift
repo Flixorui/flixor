@@ -26,6 +26,8 @@ final class LiveTVPlayerModel: ObservableObject {
     /// nil = Auto.
     @Published private(set) var pinnedSourceId: String?
     @Published private(set) var audioTracks: [PlayerTrack] = []
+    /// This channel's format can't play with AetherEngine: the error offers MPV (macOS older than 26).
+    @Published private(set) var offersMPV = false
     @Published private(set) var subtitleTracks: [PlayerTrack] = []
     @Published var volume: Double = 100 { didSet { controller?.setVolume(volume) } }
     @Published var isMuted = false { didSet { controller?.setMute(isMuted) } }
@@ -33,6 +35,10 @@ final class LiveTVPlayerModel: ObservableObject {
     static let stallTimeout: TimeInterval = 25
 
     private var failed: Set<String> = []
+    /// The player the viewer accepted for the channel on screen, instead of the one in Settings.
+    private var engineOverride: PlayerBackend?
+    /// A source of this channel failed, or may have, because of its format rather than the network.
+    private var sawFormatFailure = false
     private var lastProgressAt = Date()
     private var startedPlayback = false
     private var lastTimePos: Double?
@@ -56,6 +62,8 @@ final class LiveTVPlayerModel: ObservableObject {
     func play(_ channel: LiveChannel) {
         let sameChannel = self.channel?.id == channel.id && self.channel?.referenceName == channel.referenceName
         if sameChannel, state == .playing || state == .starting { return }
+        sawFormatFailure = false
+        if engineOverride != nil, !sameChannel { replaceEngine(with: nil) }
         self.channel = channel
         failed = []
         pinnedSourceId = nil
@@ -103,6 +111,8 @@ final class LiveTVPlayerModel: ObservableObject {
         watchdog?.invalidate(); watchdog = nil
         if let controller, !controller.isShutDown { controller.shutdown() }
         controller = nil
+        engineOverride = nil
+        offersMPV = false
         channel = nil
         currentSourceId = nil
         state = .idle
@@ -131,7 +141,7 @@ final class LiveTVPlayerModel: ObservableObject {
 
     private func ensureController() {
         guard controller == nil || controller?.isShutDown == true else { return }
-        let c = UserDefaults.standard.playerBackend.makeEngine()
+        let c = (engineOverride ?? UserDefaults.standard.playerBackend).makeEngine()
         c.onChange = { [weak self] change in
             Task { @MainActor [weak self] in self?.handleChange(change) }
         }
@@ -151,6 +161,7 @@ final class LiveTVPlayerModel: ObservableObject {
         loadGeneration += 1
         let generation = loadGeneration
         currentSourceId = sourceId
+        offersMPV = false
         state = .starting
         startedPlayback = false
         lastTimePos = nil
@@ -185,6 +196,7 @@ final class LiveTVPlayerModel: ObservableObject {
         watchdog?.invalidate(); watchdog = nil
         AppLogger.shared.info("[LiveTV] Source \(current) failed: \(reason)")
         if pinnedSourceId != nil {
+            offerMPVIfItHelps()
             state = .failed("This source is not playing (\(reason)). Choose another source or Retry.")
             return
         }
@@ -192,11 +204,34 @@ final class LiveTVPlayerModel: ObservableObject {
         if let next = LiveTVLineupBuilder.nextSource(channel.sourceIds, failed: failed) {
             load(sourceId: next)
         } else {
+            offerMPVIfItHelps()
             state = .failed(channel.sources.count > 1
                 ? "None of the \(channel.sources.count) verified sources is playing right now."
                 : "This channel is not playing right now. The provider may be down or at its connection limit.")
             controller?.stop()
         }
+    }
+
+    private func offerMPVIfItHelps() {
+        offersMPV = PlayerBackend.offersMPVFallback && controller?.backend == .aether && sawFormatFailure
+    }
+
+    /// Plays this channel with MPV. The next channel uses the player chosen in Settings.
+    func playWithMPV() {
+        guard channel != nil else { return }
+        AppLogger.shared.info("[LiveTV] Playing this channel with MPV")
+        replaceEngine(with: .mpv)
+        retry()
+    }
+
+    private func replaceEngine(with backend: PlayerBackend?) {
+        engineOverride = backend
+        sawFormatFailure = false
+        offersMPV = false
+        guard let old = controller else { return }
+        loadGeneration += 1
+        if !old.isShutDown { old.shutdown() }
+        controller = nil
     }
 
     private func startWatchdog() {
@@ -244,6 +279,9 @@ final class LiveTVPlayerModel: ObservableObject {
         if awaitingFileStart { return }
         switch event {
         case .fileError:
+            // A channel that never started may be one the engine can't read.
+            if controller?.backend == .aether, let failure = controller?.lastFailure,
+               failure.isFormat || (failure.isUnclear && !startedPlayback) { sawFormatFailure = true }
             sourceFailed(reason: "stream error")
         case .fileEnded:
             // A live stream that "ends" has dropped.

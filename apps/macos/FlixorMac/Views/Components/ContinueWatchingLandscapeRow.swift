@@ -64,6 +64,7 @@ struct ContinueWatchingLandscapeCard: View {
     var onAction: ContinueWatchingActionHandler?
 
     @State private var backdropURL: URL?
+    @ObservedObject private var profileSettings = ProfileSettings.shared
 
     private var height: CGFloat { width * 0.5625 } // 16:9
 
@@ -118,12 +119,23 @@ struct ContinueWatchingLandscapeCard: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// Text to show in bottom overlay - episode info for TV, duration for movies
+    /// The time left of a title in progress ("41m left").
+    private var timeLeftText: String? {
+        guard profileSettings.continueWatchingShowsProgress, let duration = item.duration,
+              let offset = item.viewOffset, offset > 0, offset < duration else { return nil }
+        return String(localized: "\(Self.format(minutes: (duration - offset) / 60000)) left")
+    }
+
+    /// Bottom overlay: the episode, then the time left or the length.
     private var bottomInfoText: String {
-        if let episodeInfo = episodeInfoText {
-            return episodeInfo
-        }
-        return durationText
+        guard let timeLeft = timeLeftText else { return episodeInfoText ?? durationText }
+        guard item.type == "episode", let season = item.parentIndex, let episode = item.index else { return timeLeft }
+        return "S\(season), E\(episode) · \(timeLeft)"
+    }
+
+    private static func format(minutes: Int) -> String {
+        guard minutes >= 60 else { return String(localized: "\(max(1, minutes))m") }
+        return minutes % 60 == 0 ? String(localized: "\(minutes / 60)h") : String(localized: "\(minutes / 60)h \(minutes % 60)m")
     }
 
     var body: some View {
@@ -158,16 +170,18 @@ struct ContinueWatchingLandscapeCard: View {
                             .foregroundStyle(.white)
 
                         // Progress bar - fixed width, rounded, thicker
-                        ZStack(alignment: .leading) {
-                            // Background track
-                            Capsule()
-                                .fill(Color.white.opacity(0.3))
-                                .frame(width: 50, height: 5)
+                        if profileSettings.continueWatchingShowsProgress {
+                            ZStack(alignment: .leading) {
+                                // Background track
+                                Capsule()
+                                    .fill(Color.white.opacity(0.3))
+                                    .frame(width: 50, height: 5)
 
-                            // Progress fill
-                            Capsule()
-                                .fill(Color.white)
-                                .frame(width: 50 * CGFloat(min(100, max(0, progressPercentage))) / 100.0, height: 5)
+                                // Progress fill
+                                Capsule()
+                                    .fill(Color.white)
+                                    .frame(width: 50 * CGFloat(min(100, max(0, progressPercentage))) / 100.0, height: 5)
+                            }
                         }
 
                         // Duration or episode info

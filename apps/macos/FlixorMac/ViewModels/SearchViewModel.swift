@@ -144,6 +144,9 @@ class SearchViewModel: ObservableObject {
 
     private let api = APIClient.shared
     private var searchTask: Task<Void, Never>?
+    /// Plex results by kind (1 movies, 2 shows), and the requests still waiting for a slower server.
+    private var plexByType: [Int: [SearchResult]] = [:]
+    private var plexFillIn: [Int: Task<Void, Never>] = [:]
     /// Fills TMDB backdrops into the Plex row after it is shown.
     private var plexArtTask: Task<Void, Never>?
     /// TMDB backdrops by Plex ratingKey; misses are ratingKeys TMDB had no backdrop for.
@@ -541,6 +544,7 @@ class SearchViewModel: ObservableObject {
         searchTask?.cancel()
         searchTask = nil
         activeQuery = nil
+        plexFillIn.values.forEach { $0.cancel() }
         plexArtTask?.cancel()
         plexArtTask = nil
         // Runs on every keystroke; only publish a real change.
@@ -548,6 +552,9 @@ class SearchViewModel: ObservableObject {
     }
 
     private func resetResults() {
+        plexFillIn.values.forEach { $0.cancel() }
+        plexFillIn = [:]
+        plexByType = [:]
         plexResults = []
         stremioResults = []
         tmdbMovies = []
@@ -698,16 +705,17 @@ class SearchViewModel: ObservableObject {
         }
     }
 
-    /// Movies and shows from Plex. Fails only when both lookups fail.
+    /// Movies and shows from every Plex server. Returns what the quick servers found (a slower
+    /// one adds to the row when it answers); fails only when no server answered.
     private func searchPlexSection(query: String) async throws -> [SearchResult] {
-        async let movies = capture { try await self.searchPlex(query: query, type: 1) }
-        async let shows = capture { try await self.searchPlex(query: query, type: 2) }
-        let (movieResult, showResult) = await (movies, shows)
-        if case .failure(let error) = movieResult, case .failure = showResult {
-            throw error
-        }
-        return ((try? movieResult.get()) ?? []) + ((try? showResult.get()) ?? [])
+        async let movies = searchPlex(query: query, type: 1)
+        async let shows = searchPlex(query: query, type: 2)
+        let answered = await (movies, shows)
+        guard answered.0 || answered.1 else { throw APIError.serverError(String(localized: "No Plex server answered")) }
+        return plexInOrder
     }
+
+    private var plexInOrder: [SearchResult] { (plexByType[1] ?? []) + (plexByType[2] ?? []) }
 
     /// TMDB people for the query: the ones with a photo or known titles, best first.
     private func searchPeople(query: String) async throws -> [TMDBPersonSummary] {
@@ -741,39 +749,46 @@ class SearchViewModel: ObservableObject {
         }
     }
 
-    private func searchPlex(query: String, type: Int) async throws -> [SearchResult] {
-        do {
-            // type: 1 = movies, 2 = tv shows
-            let response: [PlexSearchItem] = try await api.get(
-                "/api/plex/search",
-                queryItems: [
-                    URLQueryItem(name: "query", value: query),
-                    URLQueryItem(name: "type", value: String(type))
-                ]
-            )
-
-            // Plex art right away (or a TMDB backdrop seen before);
-            // fillPlexBackdrops swaps in the rest afterwards.
-            return response.prefix(20).map { item in
-                let ratingKey = item.ratingKey
-                let fallbackPath = item.art ?? item.thumb ?? item.parentThumb ?? item.grandparentThumb ?? ""
-                let imageURL = plexBackdropCache[ratingKey]
-                    ?? ImageService.shared.plexImageURL(path: fallbackPath, width: 780, height: 439)
-                return SearchResult(
-                    id: "plex:\(ratingKey)",
-                    title: item.title ?? "",
-                    type: type == 1 ? .movie : .tv,
-                    imageURL: imageURL,
-                    year: item.year.map(String.init),
-                    overview: item.summary,
-                    available: true,
-                    genreIds: [],
-                    editionTitle: extractEditionTitle(from: item.Media)
-                )
+    /// type: 1 = movies, 2 = tv shows. False when no server answered.
+    private func searchPlex(query: String, type: Int) async -> Bool {
+        plexFillIn[type]?.cancel()
+        let generation = searchGeneration
+        let stream: AsyncStream<APIClient.PlexSnapshot<PlexSearchItem>> = api.plexSearchSnapshots(query: query, type: type)
+        return await withCheckedContinuation { (first: CheckedContinuation<Bool, Never>) in
+            plexFillIn[type] = Task { @MainActor [weak self] in
+                var shown = false
+                for await snapshot in stream {
+                    guard let self, !Task.isCancelled, generation == self.searchGeneration else { break }
+                    self.plexByType[type] = self.plexSearchResults(snapshot.items, type: type)
+                    if !shown {
+                        shown = true
+                        first.resume(returning: !snapshot.failed)
+                    } else if self.sectionStatus[.plex] == .loaded {
+                        self.plexResults = self.plexInOrder
+                        self.fillPlexBackdrops()
+                    }
+                }
+                if !shown { first.resume(returning: false) }
             }
-        } catch {
-            print("❌ [Search] Plex search failed (type=\(type)): \(error)")
-            throw error
+        }
+    }
+
+    /// Plex art right away (or a TMDB backdrop seen before); fillPlexBackdrops swaps in the rest afterwards.
+    private func plexSearchResults(_ items: [PlexSearchItem], type: Int) -> [SearchResult] {
+        items.prefix(20).map { item in
+            let fallbackPath = item.art ?? item.thumb ?? item.parentThumb ?? item.grandparentThumb ?? ""
+            return SearchResult(
+                id: PlexRef.prefixed(item.ratingKey),
+                title: item.title ?? "",
+                type: type == 1 ? .movie : .tv,
+                imageURL: plexBackdropCache[item.ratingKey]
+                    ?? ImageService.shared.plexImageURL(path: fallbackPath, width: 780, height: 439),
+                year: item.year.map(String.init),
+                overview: item.summary,
+                available: true,
+                genreIds: [],
+                editionTitle: extractEditionTitle(from: item.Media)
+            )
         }
     }
 
@@ -784,9 +799,7 @@ class SearchViewModel: ObservableObject {
         let generation = searchGeneration
         var seen = Set<String>()
         let ratingKeys: [String] = plexResults.compactMap { result in
-            guard result.id.hasPrefix("plex:") else { return nil }
-            let key = String(result.id.dropFirst("plex:".count))
-            guard plexBackdropCache[key] == nil, !plexBackdropMisses.contains(key),
+            guard let key = PlexRef.scopedKey(of: result.id), plexBackdropCache[key] == nil, !plexBackdropMisses.contains(key),
                   seen.insert(key).inserted else { return nil }
             return key
         }
@@ -835,8 +848,7 @@ class SearchViewModel: ObservableObject {
                 }
                 guard !found.isEmpty else { continue }
                 self.plexResults = self.plexResults.map { result in
-                    guard result.id.hasPrefix("plex:"),
-                          let url = found[String(result.id.dropFirst("plex:".count))] else { return result }
+                    guard let url = PlexRef.scopedKey(of: result.id).flatMap({ found[$0] }) else { return result }
                     return SearchResult(
                         id: result.id, title: result.title, type: result.type, imageURL: url,
                         year: result.year, overview: result.overview, available: result.available,

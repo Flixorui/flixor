@@ -32,6 +32,11 @@ extension PlayerMarker {
         String(localized: "Skip \(segmentType?.displayName ?? type.capitalized)")
     }
 
+    /// Said after the player skipped it by itself.
+    var skippedNotice: String {
+        String(localized: "Skipped \(segmentType?.displayName ?? type.capitalized)")
+    }
+
     /// Builds a marker from a community segment. Open-ended segments need the
     /// file duration; without it they are dropped (rebuilt once duration is known).
     init?(segment: SkipSegment, durationSeconds: TimeInterval) {

@@ -21,7 +21,7 @@ extension PlayerViewModel {
         clearStreamRecoveryStatusIfLoaded()
         guard !initialSeekApplied else { return }
         // Until the new stream is loading, this is still the old one talking.
-        guard !isChangingQuality else { return }
+        guard !isPreparingLoad else { return }
         guard duration > 0 else {
             // Duration not available yet, will be called again when duration is set
             return
@@ -138,7 +138,7 @@ extension PlayerViewModel {
         }
 
         do {
-            let ratingKey = item.id.replacingOccurrences(of: "plex:", with: "")
+            let ratingKey = plexKey
             struct ProgressRequest: Encodable {
                 let ratingKey: String
                 let time: Int
@@ -200,23 +200,20 @@ extension PlayerViewModel {
             await saveStreamProgress(streamPlaybackItem, progressPercent: progressPercent, isFinal: true)
             return
         }
-        do {
-            let ratingKey = item.id.replacingOccurrences(of: "plex:", with: "")
-            struct ProgressRequest: Encodable {
-                let ratingKey: String
-                let time: Int
-                let duration: Int
-                let state: String
+        await stoppedReport()?()
+    }
+
+    /// Tells Plex this title stopped where it is now, even if the player has moved on when it is sent.
+    func stoppedReport() -> (() async -> Void)? {
+        guard sourceKind == .plex, !plexKey.isEmpty, duration > 0, currentTime > 0 else { return nil }
+        struct ProgressRequest: Encodable { let ratingKey: String, time: Int, duration: Int, state: String }
+        let request = ProgressRequest(ratingKey: plexKey, time: Int(currentTime * 1000), duration: Int(duration * 1000), state: "stopped")
+        return { [api] in
+            do {
+                let _: EmptyResponse = try await api.post("/api/plex/progress", body: request)
+            } catch {
+                print("⚠️ [Player] Failed to report stopped: \(error.localizedDescription)")
             }
-            let request = ProgressRequest(
-                ratingKey: ratingKey,
-                time: Int(currentTime * 1000),
-                duration: Int(duration * 1000),
-                state: "stopped"
-            )
-            let _: EmptyResponse = try await api.post("/api/plex/progress", body: request)
-        } catch {
-            print("⚠️ [Player] Failed to report stopped: \(error)")
         }
     }
 
@@ -240,9 +237,10 @@ extension PlayerViewModel {
         }
 
         // Mark as watched
+        let id = item.id
         Task {
             do {
-                let ratingKey = item.id.replacingOccurrences(of: "plex:", with: "")
+                let ratingKey = plexKey
                 struct ScrobbleRequest: Encodable {
                     let ratingKey: String
                 }
@@ -258,9 +256,8 @@ extension PlayerViewModel {
                 print("▶️ [Player] Auto-playing next episode...")
                 // Small delay to ensure scrobble completes
                 try? await Task.sleep(nanoseconds: 500_000_000) // 0.5 seconds
-                await MainActor.run {
-                    playNext()
-                }
+                // Not when the viewer went on in the meantime.
+                if item.id == id { playNext() }
             }
         }
     }

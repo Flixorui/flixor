@@ -18,12 +18,14 @@ extension DetailsView {
                 vm: vm,
                 item: item,
                 trailers: vm.trailers,
+                playTitle: playTitle,
                 onPlay: playContent,
                 onStremio: openHeroStremioSources,
                 showsStremioButton: canShowStremioAction,
                 onViewShow: viewParentShow,
                 layout: layout,
-                onChooseStremioSource: chooseHeroStremioSource
+                onChooseStremioSource: chooseHeroStremioSource,
+                onChooseCopy: chooseCopy
             )
 
             DetailsSectionsContainer(
@@ -31,6 +33,7 @@ extension DetailsView {
                 layout: layout,
                 activeTab: $activeTab,
                 onPlayEpisode: playEpisode,
+                onChooseEpisodeCopy: chooseEpisodeCopy,
                 onStremioEpisode: openEpisodeStremioSources,
                 onPersonTap: { person in presentPerson(person) },
                 onBrowse: { context in presentBrowse(context) },

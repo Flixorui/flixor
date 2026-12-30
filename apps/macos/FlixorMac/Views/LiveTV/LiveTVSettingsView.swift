@@ -95,11 +95,16 @@ struct LiveTVSettingsForm: View {
                 lineupStatus
             }
 
-            HStack {
+            HStack(spacing: DS.Space.s12) {
                 Spacer()
+                if hasUnsavedChanges {
+                    Text("You have changes that are not saved yet.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(theme.warning)
+                }
                 Button(compact ? "Save and Open Live TV" : "Save") { save() }
                     .buttonStyle(.settingsPrimary)
-                    .disabled(draftAccount == nil)
+                    .disabled(draftAccount == nil || !hasUnsavedChanges)
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -117,6 +122,16 @@ struct LiveTVSettingsForm: View {
     private var draftGuide: LiveTVGuideServer? {
         let g = LiveTVGuideServer(url: guideURL.trimmingCharacters(in: .whitespacesAndNewlines), password: guidePassword)
         return g.isComplete ? g : nil
+    }
+
+    private var hasUnsavedChanges: Bool {
+        func differs(_ text: String, _ saved: String?) -> Bool {
+            text.trimmingCharacters(in: .whitespacesAndNewlines) != (saved ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let account = store.account, guide = store.guideServer
+        return differs(name, account?.name) || differs(serverURL, account?.serverURL) || differs(username, account?.username)
+            || password != (account?.password ?? "")
+            || differs(guideURL, guide?.url) || guidePassword != (guide?.password ?? "")
     }
 
     private func loadFields() {
@@ -178,7 +193,7 @@ struct LiveTVSettingsForm: View {
     @ViewBuilder
     private var lineupStatus: some View {
         let url = LiveTVStore.rulesURL
-        let rules = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(CuratedLineupRules.self, from: $0) }
+        let rules = LiveTVStore.rulesData.flatMap { try? JSONDecoder().decode(CuratedLineupRules.self, from: $0) }
         VStack(alignment: .leading, spacing: DS.Space.s4) {
             if let rules {
                 Text("Exported from xtream-web on \(rules.generatedAt.prefix(10))")
@@ -209,7 +224,7 @@ struct LiveTVSettingsForm: View {
             }
             Button("Show in Finder") {
                 try? FileManager.default.createDirectory(at: LiveTVStore.supportDirectory, withIntermediateDirectories: true)
-                NSWorkspace.shared.activateFileViewerSelecting([rules != nil ? url : LiveTVStore.supportDirectory])
+                NSWorkspace.shared.activateFileViewerSelecting([FileManager.default.fileExists(atPath: url.path) ? url : LiveTVStore.supportDirectory])
             }
             .buttonStyle(.settingsSecondary)
         }

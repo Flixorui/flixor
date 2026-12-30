@@ -224,10 +224,11 @@ final class AskFlixorModel: ObservableObject {
     }
 
     private func run(context: MediaItem?) {
+        let conversation = currentId
         isSending = true
         liveText = ""
         liveSteps = []
-        var history = messages.filter { !$0.isError }.suffix(12).map { AIChatTurn(role: $0.role, text: $0.text) }
+        var history = messages.filter { !$0.isError && !$0.text.isEmpty }.suffix(12).map { AIChatTurn(role: $0.role, text: $0.text) }
         if let last = messages.last, last.role == .user, let title = last.contextTitle {
             let ref = context.map { " (ref \($0.id))" } ?? ""
             history[history.count - 1] = AIChatTurn(role: .user, text: "[The viewer is looking at \(title)\(ref).] \(last.text)")
@@ -245,7 +246,7 @@ final class AskFlixorModel: ObservableObject {
                 self.isSending = false
                 self.liveText = ""
                 self.task = nil
-                self.saveCurrent()
+                if self.currentId == conversation { self.saveCurrent() }
             }
             do {
                 let reply = try await AIService.chat(instructions: Self.instructions(), history: turns, tools: toolbox.tools()) { [weak self] text in
@@ -260,18 +261,29 @@ final class AskFlixorModel: ObservableObject {
                 var answer = AskMessage(role: .assistant, text: parsed.text, cards: cards, people: people, entities: entities, used: used)
                 answer.steps = self.liveSteps.map { var s = $0; s.done = true; return s }
                 answer.followUps = parsed.followUps
-                self.messages.append(answer)
-                if !self.isVisible { self.unread += 1 }
-            } catch is CancellationError {
-                var stopped = AskMessage(role: .assistant, text: self.liveText.isEmpty ? String(localized: "Stopped.") : self.liveText)
+                self.finish(answer, in: conversation)
+            } catch where error is CancellationError || Task.isCancelled {
+                // Stopping mid-request surfaces as URLSession's "cancelled", not a CancellationError.
+                var stopped = AskMessage(role: .assistant, text: self.liveText)
                 stopped.wasStopped = true
-                stopped.steps = self.liveSteps
-                self.messages.append(stopped)
+                stopped.steps = self.liveSteps.map { var s = $0; s.done = true; return s }
+                self.finish(stopped, in: conversation)
             } catch {
                 var failed = AskMessage(role: .assistant, text: error.localizedDescription)
                 failed.isError = true
-                self.messages.append(failed)
+                self.finish(failed, in: conversation)
             }
+        }
+    }
+
+    /// Adds the reply to the conversation it was asked in, which may no longer be the open one.
+    private func finish(_ reply: AskMessage, in conversation: UUID) {
+        if conversation == currentId {
+            messages.append(reply)
+            if !isVisible, !reply.wasStopped { unread += 1 }
+        } else if let index = conversations.firstIndex(where: { $0.id == conversation }) {
+            conversations[index].messages.append(reply)
+            persist()
         }
     }
 
@@ -473,9 +485,9 @@ actor AskToolbox {
             ),
             AITool(
                 name: "search_my_library",
-                description: "Search the viewer's own Plex library by title. Returns what they own and its video quality.",
+                description: "Search the viewer's own Plex library by title, or by genre and length (\"short comedy\"). Returns what they own and its video quality.",
                 parameters: .object(name: "SearchLibrary", properties: [
-                    AISchemaProperty(name: "query", description: "Title to look for", schema: .string())
+                    AISchemaProperty(name: "query", description: "Title, or genre words, to look for", schema: .string())
                 ]),
                 run: { [self] data in await self.searchLibrary(data) }
             ),
@@ -855,12 +867,8 @@ actor AskToolbox {
         note(String(localized: "your Plex library"))
         let query = Self.args(data)["query"] as? String ?? ""
         let found = Array(await plexMatches(query).prefix(8))
-        #if os(tvOS)
-        // A question with no title in it ("funny and short"): the Apple TV also matches genres and length.
-        let hits = found.isEmpty ? ((try? JSONDecoder().decode([PlexHit].self, from: await StageAskPlexData.libraryMatchesJSON(query))) ?? []) : found
-        #else
-        let hits = found
-        #endif
+        // A question with no title in it ("funny and short") matches genres and length.
+        let hits = found.isEmpty ? ((try? JSONDecoder().decode([PlexHit].self, from: await AskPlexData.libraryMatchesJSON(query))) ?? []) : found
         guard !hits.isEmpty else { return "Nothing in the Plex library matches \"\(query)\" (or no Plex library is connected)." }
         let posters = await MainActor.run {
             hits.map { ImageService.shared.plexImageURL(path: $0.thumb, width: 120, height: 180) }
@@ -904,13 +912,10 @@ actor AskToolbox {
             rows.append(["ref": "tmdb:\(type):\(id)", "title": entry.title, "year": entry.year ?? 0, "type": type])
             await rememberTMDB(id: id, type: type)
         }
-        #if os(tvOS)
-        // The Apple TV's watchlist is the plex.tv one (My List).
-        for entry in await StageAskPlexData.watchlist() where !rows.contains(where: { ($0["ref"] as? String) == entry.ref }) {
+        for entry in await AskPlexData.watchlist() where !rows.contains(where: { ($0["ref"] as? String) == entry.ref }) {
             rows.append(entry.row)
             await rememberTMDB(id: entry.tmdbId, type: entry.type)
         }
-        #endif
         return rows.isEmpty ? "The watchlist is empty." : Self.json(rows)
     }
 
@@ -1025,19 +1030,18 @@ actor AskToolbox {
                 let type = entry.mediaType == .movie ? "movie" : "tv"
                 var row: [String: Any] = ["title": entry.title, "type": type]
                 if let s = entry.seasonNumber, let e = entry.episodeNumber { row["episode"] = "S\(s) E\(e)" }
+                row["watched"] = String(ISO8601DateFormatter().string(from: entry.updatedAt).prefix(10))
                 if let id = entry.tmdbId { row["ref"] = "tmdb:\(type):\(id)"; await rememberTMDB(id: id, type: type) }
                 rows.append(row)
             }
-        }
-        #if os(tvOS)
-        // The Apple TV keeps its watch state in Plex.
-        if rows.isEmpty {
-            for entry in await StageAskPlexData.history() {
-                rows.append(entry.row)
+            for entry in await AskPlexData.history() {
                 remember(entry.card)
+                // Played in Flixor from Plex: once is enough, with the Plex ref.
+                rows.removeAll { ($0["title"] as? String) == (entry.row["title"] as? String) && ($0["type"] as? String) == (entry.row["type"] as? String) }
+                rows.append(entry.row)
             }
+            rows.sort { ($0["watched"] as? String ?? "") > ($1["watched"] as? String ?? "") }
         }
-        #endif
         return rows.isEmpty ? "No watch history yet." : Self.json(rows)
     }
 

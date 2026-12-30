@@ -14,19 +14,22 @@ struct DetailsHeroSection: View {
     @ObservedObject var vm: DetailsViewModel
     let item: MediaItem
     let trailers: [Trailer]
+    let playTitle: String
     let onPlay: () -> Void
     let onStremio: () -> Void
     let showsStremioButton: Bool
     let onViewShow: () -> Void
     let layout: DetailsLayoutMetrics
     var onChooseStremioSource: () -> Void = {}
+    var onChooseCopy: () -> Void = {}
 
     var isEpisode: Bool { item.type == "episode" }
     private var seasonNumber: Int? { item.parentIndex }
     private var episodeNumber: Int? { item.index }
 
     @State private var isOverviewExpanded = false
-    @State private var selectedTrailer: Trailer?
+    @ObservedObject private var profileSettings = ProfileSettings.shared
+    @State var selectedTrailer: Trailer?
 
     // Profile-scoped rating visibility settings
     @ObservedObject private var ratingPrefs = RatingPreferencesStore.shared
@@ -40,6 +43,9 @@ struct DetailsHeroSection: View {
     @Environment(\.detailsHeroTrailer) var heroTrailer
 
     private var hasTrailers: Bool { !trailers.isEmpty }
+    /// What the Trailer button plays, unless it is off in Settings.
+    var buttonTrailer: Trailer? { profileSettings.showTrailerButton ? trailers.first : nil }
+    var offersAsk: Bool { aiSettings.isAskFlixorActive }
 
     // MARK: AI
 
@@ -380,7 +386,7 @@ struct DetailsHeroSection: View {
                 MergedRatingView(rating: rating)
             }
 
-            if showBadges {
+            if showBadges, profileSettings.showQualityBadges {
                 technicalBadges
             }
         }

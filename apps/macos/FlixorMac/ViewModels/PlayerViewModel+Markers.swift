@@ -5,21 +5,14 @@
 //  Intro/credits markers, auto-skip, next episode lookup, countdown and episode navigation
 //
 
+import FlixorKit
 import Foundation
 
 extension PlayerViewModel {
     func fetchMarkers(ratingKey: String) async {
-        print("🎯 [Player] fetchMarkers() CALLED for ratingKey: \(ratingKey)")
         do {
-            print("🌐 [Player] Calling api.getPlexMarkers...")
             let plexMarkers = try await api.getPlexMarkers(ratingKey: ratingKey)
-            print("✅ [Player] Got \(plexMarkers.count) raw markers from API")
-
-            // Debug: Print raw marker data
-            for (index, m) in plexMarkers.enumerated() {
-                print("   [Raw \(index)] type=\(m.type ?? "nil"), start=\(m.startTimeOffset ?? -1), end=\(m.endTimeOffset ?? -1)")
-            }
-
+            guard ratingKey == plexKey else { return }
             // Map to PlayerMarker (ensure id and ms fields present)
             let mapped: [PlayerMarker] = plexMarkers.compactMap { m in
                 guard let type = m.type?.lowercased(),
@@ -47,7 +40,7 @@ extension PlayerViewModel {
             }
         } catch {
             print("❌ [Player] Failed to fetch markers: \(error)")
-            print("❌ [Player] Error details: \(String(describing: error))")
+            guard ratingKey == plexKey else { return }
             self.plexMarkersSnapshot = []
             rebuildMarkersFromSources()
         }
@@ -55,29 +48,34 @@ extension PlayerViewModel {
         loadCommunitySkipSegmentsForPlexIfNeeded(ratingKey: ratingKey)
     }
 
-    func fetchNextEpisode(parentRatingKey: String, currentRatingKey: String) async {
-        do {
-            // Fetch all episodes in the season
-            struct EpisodeResponse: Decodable {
-                let Metadata: [EpisodeMetadata]?
-            }
-            let response: EpisodeResponse = try await api.get("/api/plex/dir/library/metadata/\(parentRatingKey)/children")
-            let episodes = response.Metadata ?? []
-            self.seasonEpisodes = episodes
+    /// The episodes before and after this one, over the edges of its season.
+    func fetchNeighbours(of key: String, season: String?, show: String?) async {
+        guard let season else { return }
+        // A show kept on several servers: over every server's episodes.
+        if let show { await FlixorCore.shared.plexPool.linkCopies(of: show) }
+        let episodes = await plexEpisodes(ofSeason: season)
+        // With the show on several servers the list may hold another server's copy of this episode.
+        guard key == plexKey, let index = episodes.firstIndex(where: { $0.ratingKey == key })
+            ?? episodes.firstIndex(where: { $0.index != nil && $0.index == item.index }) else { return }
+        seasonEpisodes = episodes
+        nextEpisode = episodes.indices.contains(index + 1) ? episodes[index + 1] : nil
+        previousEpisode = index > 0 ? episodes[index - 1] : nil
 
-            // Find next episode
-            if let currentIndex = episodes.firstIndex(where: { $0.ratingKey == currentRatingKey }),
-               currentIndex + 1 < episodes.count {
-                self.nextEpisode = episodes[currentIndex + 1]
-                print("📺 [Player] Next episode: \(self.nextEpisode?.title ?? "nil")")
-            } else {
-                self.nextEpisode = nil
-                print("📺 [Player] No next episode")
-            }
-        } catch {
-            print("⚠️ [Player] Failed to fetch next episode: \(error)")
-            self.nextEpisode = nil
+        guard let show, let number = episodes[index].parentIndex else { return }
+        let seasons = await plexSeasons(of: show)
+        guard key == plexKey else { return }
+        episodeBrowserPlexSeasonKeys = seasons
+        // Specials (season 0) neither lead into the first season nor follow the last.
+        guard number > 0 else { return }
+        if nextEpisode == nil, let after = seasons.keys.sorted().first(where: { $0 > number }), let next = seasons[after] {
+            let first = await plexEpisodes(ofSeason: next).first
+            if key == plexKey { nextEpisode = first }
         }
+        if previousEpisode == nil, let before = seasons.keys.sorted().last(where: { $0 > 0 && $0 < number }), let previous = seasons[before] {
+            let last = await plexEpisodes(ofSeason: previous).last
+            if key == plexKey { previousEpisode = last }
+        }
+        updateRemoteCommands()
     }
 
     func updateCurrentMarker() {
@@ -152,6 +150,7 @@ extension PlayerViewModel {
                     timer.invalidate()
                     return
                 }
+                guard self.isCountingDown else { return }
 
                 if countdown == 1 {
                     // Time to skip
@@ -173,8 +172,12 @@ extension PlayerViewModel {
         autoSkipTriggeredMarkers.insert(marker.id)
         cancelAutoSkip()
         skipMarker()
+        show(notice: marker.skippedNotice)
         print("⏭️ [Player] Auto-skipped \(marker.type)")
     }
+
+    /// Countdowns stand still while the picture does.
+    private var isCountingDown: Bool { isPlaying && !isBuffering && !isLoading }
 
     func cancelAutoSkip() {
         autoSkipTimer?.invalidate()
@@ -313,43 +316,24 @@ extension PlayerViewModel {
             return
         }
 
-        // EOF, the countdown and the Next button can all land here: navigate once,
-        // and never from a player that has already closed.
-        guard !didNavigateToEpisode, playbackEngine?.isShutDown == false else { return }
-        didNavigateToEpisode = true
+        playPlexEpisode(next)
+    }
 
-        // Create MediaItem from next episode, preserving mediaIndex for version consistency
-        let nextItem = MediaItem(
-            id: "plex:\(next.ratingKey)",
-            title: next.title,
-            type: "episode",
-            thumb: next.thumb,
-            art: nil,
-            year: nil,
-            rating: nil,
-            duration: nil,
-            viewOffset: nil,
-            summary: next.summary,
-            grandparentTitle: item.grandparentTitle,
-            grandparentThumb: item.grandparentThumb,
-            grandparentArt: item.grandparentArt,
-            grandparentRatingKey: item.grandparentRatingKey,
-            parentIndex: next.parentIndex,
-            index: next.index,
-            parentRatingKey: nil,
-            parentTitle: nil,
-            leafCount: nil,
-            viewedLeafCount: nil,
-            mediaIndex: item.mediaIndex  // Preserve version selection
-        )
+    /// The one before this. Addon series only know the episodes of this season.
+    func playPrevious() {
+        if sourceKind == .stream {
+            guard let current = streamPlaybackItem.flatMap({ StreamSeriesRef(item: $0) }),
+                  let previous = streamSeasonEpisodeInfos.last(where: { $0.season == current.season && $0.episode < current.episode }) else { return }
+            playStreamEpisode(season: previous.season, episode: previous.episode, episodeTitle: previous.title)
+        } else if let previousEpisode {
+            playPlexEpisode(previousEpisode)
+        }
+    }
 
-        print("▶️ [Player] Play next: \(next.title) (mediaIndex: \(item.mediaIndex ?? 0))")
-
-        // Stop current playback
-        stopPlayback()
-
-        // Call navigation callback
-        onPlayNext?(.plex(nextItem))
+    var hasPreviousEpisode: Bool {
+        guard sourceKind == .stream else { return previousEpisode != nil }
+        guard let current = streamPlaybackItem.flatMap({ StreamSeriesRef(item: $0) }) else { return false }
+        return streamSeasonEpisodeInfos.contains { $0.season == current.season && $0.episode < current.episode }
     }
 
     /// Play a specific episode from the season (e.g., from episode selector)
@@ -359,40 +343,83 @@ extension PlayerViewModel {
             playStreamEpisode(season: season, episode: number, episodeTitle: episode.title)
             return
         }
-        guard !didNavigateToEpisode, playbackEngine?.isShutDown == false else { return }
-        didNavigateToEpisode = true
+        playPlexEpisode(episode)
+    }
 
-        let episodeItem = MediaItem(
-            id: "plex:\(episode.ratingKey)",
-            title: episode.title,
-            type: "episode",
-            thumb: episode.thumb,
-            art: nil,
-            year: nil,
-            rating: nil,
-            duration: nil,
-            viewOffset: nil,
-            summary: episode.summary,
-            grandparentTitle: item.grandparentTitle,
-            grandparentThumb: item.grandparentThumb,
-            grandparentArt: item.grandparentArt,
-            grandparentRatingKey: item.grandparentRatingKey,
-            parentIndex: episode.parentIndex,
-            index: episode.index,
-            parentRatingKey: nil,
-            parentTitle: nil,
-            leafCount: nil,
-            viewedLeafCount: nil,
-            mediaIndex: item.mediaIndex  // Preserve version selection
-        )
+    /// Another episode of the show, in this player.
+    private func playPlexEpisode(_ episode: EpisodeMetadata) {
+        guard sourceKind == .plex, playbackEngine?.isShutDown == false, PlexPlaybackSource.scopedKey(of: episode.ratingKey) != plexKey else { return }
+        playPlexTitle(MediaItem(
+            id: PlexRef.prefixed(episode.ratingKey), title: episode.title, type: "episode", thumb: episode.thumb, art: item.art,
+            year: nil, rating: nil, duration: episode.duration, viewOffset: nil, summary: episode.summary,
+            grandparentTitle: item.grandparentTitle, grandparentThumb: item.grandparentThumb, grandparentArt: item.grandparentArt,
+            grandparentRatingKey: item.grandparentRatingKey, parentIndex: episode.parentIndex, index: episode.index,
+            parentRatingKey: nil, parentTitle: nil, leafCount: nil, viewedLeafCount: nil,
+            mediaIndex: item.mediaIndex // The same version of the show
+        ))
+    }
 
-        print("▶️ [Player] Play episode: S\(episode.parentIndex ?? 0)E\(episode.index ?? 0) \(episode.title) (mediaIndex: \(item.mediaIndex ?? 0))")
+    /// Leaves the playing title as closing the player would, and opens `next` in its place.
+    private func playPlexTitle(_ next: MediaItem) {
+        print("▶️ [Player] Next in this player: \(next.title)")
+        let leaving = stoppedReport()
+        let progress = duration > 0 ? currentTime / duration * 100 : 0
+        let session = plexSession
+        cancelCountdown()
+        cancelAutoSkip()
+        stopProgressTracking()
+        seekProgressReportTask?.cancel()
+        plexStallWatchdog?.cancel()
+        languageSelectionTask?.cancel()
+        episodeBrowserTask?.cancel()
+        skipSegmentsTask?.cancel()
+        stopXRay()
+        cleanupExternalSubtitleFiles()
+        playbackEngine?.pause()
 
-        // Stop current playback
-        stopPlayback()
+        item = next
+        isLoading = true
+        error = nil
+        offersMPV = false
+        currentTime = 0
+        duration = 0
+        lastReportedProgress = 0
+        (serverResumeSeconds, forcedResumeSeconds, forcedResumeIsExact, initialSeekApplied) = (nil, nil, false, false)
+        (plexSource, plexFile, plexDelivery, plexSession, plexStreamReason, plexExtrasKey) = (nil, nil, nil, nil, nil, nil)
+        (plexStreamAudio, plexStreamSubtitle, plexSubtitleFile, plexSubtitleToAttach) = (nil, nil, nil, nil)
+        (triedCopies, directPlayRetryCount, currentURLIsHLS) = ([], 0, false)
+        (carriedTracks, selectedExternalSubtitleId, loadingSubtitleId, failedSubtitleId) = (nil, nil, nil, nil)
+        (availableAudioTracks, availableSubtitleTracks, currentAudioTrackId, currentSubtitleTrackId) = ([], [], nil, nil)
+        (audioDelay, subtitleDelay) = (0, 0)
+        (chapters, currentChapterIndex, currentMarker, autoSkipTriggeredMarkers) = ([], nil, nil, [])
+        plexMarkersSnapshot = []
+        resetCommunitySkipSegments()
+        markers = []
+        (nextEpisode, previousEpisode, seasonEpisodes, nextEpisodeCountdownDismissed) = (nil, nil, [], false)
+        (episodeBrowserSeason, episodeBrowserEpisodes, isLoadingEpisodeBrowser) = (nil, [], false)
+        scrobbleStarted = false
+        setupNowPlayingInfo()
 
-        // Call navigation callback
-        onPlayNext?(.plex(episodeItem))
+        // The player chosen in Settings again, after a title that needed another one.
+        engineOverride = nil
+        if let engine = playbackEngine, engine.backend != UserDefaults.standard.playerBackend {
+            engine.shutdown()
+            thumbnailGenerator?.shutdown()
+            setupPlaybackEngine()
+            playbackEngine?.setVolume(Double(volume * 100))
+            if isMuted { playbackEngine?.setMute(true) }
+        }
+        Task {
+            await leaving?()
+            await scrobbler.stopScrobble(progress: progress)
+            await session?.stop()
+        }
+        Task {
+            await fetchServerResumeOffset()
+            guard item.id == next.id else { return }
+            await loadStreamURL()
+            announceDelivery()
+        }
     }
 
     func cancelCountdown() {
@@ -421,6 +448,7 @@ extension PlayerViewModel {
                     self.nextEpisodeCountdownTimer = nil
                     return
                 }
+                guard self.isCountingDown else { return }
                 let newCount = countdown - 1
                 self.nextEpisodeCountdown = newCount
                 if newCount == 0 {

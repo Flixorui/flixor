@@ -176,7 +176,7 @@ struct LibraryScreenSettingsView: View {
             var ids = orderedLibraries.map(\.id)
             guard let from = ids.firstIndex(of: library.id), ids.indices.contains(from + offset) else { return }
             ids.swapAt(from, from + offset)
-            withAnimation(DS.Motion.standard) { settings.tabOrder = ids }
+            withAnimation(DS.Motion.standard) { settings.setTabOrder(ids) }
         } label: {
             Image(systemName: systemImage).font(.flixorIcon(DS.Icon.xs, weight: .semibold)).frame(width: 22, height: 22)
         }

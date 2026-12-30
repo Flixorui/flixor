@@ -139,14 +139,10 @@ extension PlayerViewModel {
             return
         }
 
-        availableAudioTracks = engine.getAudioTracks()
-        let subtitleTracks = engine.getSubtitleTracks()
-        availableSubtitleTracks = subtitleTracks.filter { !$0.external }
-        currentAudioTrackId = engine.getCurrentAudioTrack()
-        currentSubtitleTrackId = engine.getCurrentSubtitleTrack()
+        readTracks()
 
         print("🎵 [Player] Loaded \(availableAudioTracks.count) audio tracks")
-        print("💬 [Player] Loaded \(subtitleTracks.count) subtitle tracks")
+        print("💬 [Player] Loaded \(availableSubtitleTracks.count) subtitle tracks")
 
         defer { refreshSubtitleCues() }
 
@@ -168,12 +164,8 @@ extension PlayerViewModel {
     /// Picks up track changes mpv reports after loading (external subtitles added,
     /// selection changed) without re-applying preferences, which `loadTracks` does.
     func refreshTrackListsFromEngine() {
-        guard let engine = playbackEngine else { return }
         let previousSubtitle = currentSubtitleTrackId
-        availableAudioTracks = engine.getAudioTracks()
-        availableSubtitleTracks = engine.getSubtitleTracks().filter { !$0.external }
-        currentAudioTrackId = engine.getCurrentAudioTrack()
-        currentSubtitleTrackId = engine.getCurrentSubtitleTrack()
+        readTracks()
         if currentSubtitleTrackId != previousSubtitle {
             refreshSubtitleCues()
         }
@@ -187,8 +179,10 @@ extension PlayerViewModel {
             return
         }
 
-        engine.setAudioTrack(trackId)
-        currentAudioTrackId = trackId
+        if !selectPlexTrack(trackId) {
+            engine.setAudioTrack(trackId)
+            currentAudioTrackId = trackId
+        }
 
         if remember, let lang = availableAudioTracks.first(where: { $0.id == trackId })?.lang, !lang.isEmpty {
             TrackPreferenceService.shared.saveAudioPreference(for: item.id, languageCode: lang)
@@ -204,8 +198,12 @@ extension PlayerViewModel {
             return
         }
 
-        engine.setSubtitleTrack(trackId)
-        currentSubtitleTrackId = trackId
+        if !selectPlexTrack(trackId) {
+            plexSubtitleFile = nil
+            engine.setSubtitleTrack(trackId)
+            currentSubtitleTrackId = trackId
+        }
+        selectedExternalSubtitleId = nil
 
         if remember, let lang = availableSubtitleTracks.first(where: { $0.id == trackId })?.lang, !lang.isEmpty {
             saveSubtitleLanguagePreference(lang)
@@ -224,6 +222,7 @@ extension PlayerViewModel {
         }
 
         engine.disableSubtitles()
+        removePlexSubtitle()
         currentSubtitleTrackId = nil
         selectedExternalSubtitleId = nil
         subtitlesEnabled = false  // Remember that user wants subtitles off
@@ -278,8 +277,7 @@ extension PlayerViewModel {
                 engine.disableSubtitles()
                 currentSubtitleTrackId = nil
             } else if trackId != currentSubtitleTrackId {
-                engine.setSubtitleTrack(trackId)
-                currentSubtitleTrackId = trackId
+                setSubtitleTrack(trackId, remember: false)
             }
             applied.subtitle = true
         }
@@ -345,18 +343,23 @@ extension PlayerViewModel {
     }
 
     func loadExternalSubtitle(_ subtitle: StremioSubtitleCandidate) {
-        guard sourceKind == .stream else { return }
+        guard sourceKind == .stream, loadingSubtitleId != subtitle.id else { return }
+        loadingSubtitleId = subtitle.id
         Task {
             do {
-                try await self.attachExternalSubtitle(subtitle)
+                try await attachExternalSubtitle(subtitle)
             } catch {
-                AppLogger.shared.error("[Stremio] Failed to load external subtitle", data: [
-                    "subtitleId": subtitle.id,
-                    "url": subtitle.url,
-                    "error": error.localizedDescription,
-                ])
+                subtitleFailed(subtitle.id, error)
             }
+            if loadingSubtitleId == subtitle.id { loadingSubtitleId = nil }
         }
+    }
+
+    func subtitleFailed(_ id: String, _ error: Error) {
+        AppLogger.shared.error("[Player] A subtitle file did not load", data: ["subtitleId": id, "error": error.localizedDescription])
+        guard loadingSubtitleId == id else { return }
+        failedSubtitleId = id
+        show(notice: String(localized: "The subtitles couldn’t be loaded"))
     }
 
     func applyStreamTrackAutoSelectionIfNeeded(skipAudio: Bool = false, skipSubtitles: Bool = false) async {
@@ -411,30 +414,32 @@ extension PlayerViewModel {
     }
 
     /// Best audio track for a language code (region variants and ISO 639-1/-2 aware).
-    func preferredAudioTrack(language: String) -> PlayerTrack? {
-        LanguageMatcher.bestMatch(
-            in: availableAudioTracks,
+    func preferredAudioTrack(language: String, in tracks: [PlayerTrack]? = nil) -> PlayerTrack? {
+        let tracks = tracks ?? availableAudioTracks
+        return LanguageMatcher.bestMatch(
+            in: tracks,
             preference: language,
             lang: { $0.lang },
             title: { $0.title },
             isDefault: { $0.isDefault }
-        ).map { availableAudioTracks[$0] }
+        ).map { tracks[$0] }
     }
 
     /// Best embedded subtitle track for the preferred subtitle language; forced
     /// (signs-only) tracks only when nothing else matches. With no preference
     /// set, the first track (previous behaviour).
-    func preferredInternalSubtitleTrack() -> PlayerTrack? {
+    func preferredInternalSubtitleTrack(in tracks: [PlayerTrack]? = nil) -> PlayerTrack? {
+        let tracks = tracks ?? availableSubtitleTracks
         let preferredLanguage = UserDefaults.standard.preferredSubtitleLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !preferredLanguage.isEmpty else { return availableSubtitleTracks.first }
+        guard !preferredLanguage.isEmpty else { return tracks.first }
         return LanguageMatcher.bestMatch(
-            in: availableSubtitleTracks,
+            in: tracks,
             preference: preferredLanguage,
             lang: { $0.lang },
             title: { $0.title },
             isForced: { $0.forced || ($0.title?.lowercased().contains("forced") ?? false) },
             isDefault: { $0.isDefault }
-        ).map { availableSubtitleTracks[$0] }
+        ).map { tracks[$0] }
     }
 
     /// Best addon subtitle for the preferred subtitle language (first one when unset).
@@ -452,28 +457,15 @@ extension PlayerViewModel {
 
     /// - Parameter remember: Save this as the user's choice. Pass `false` for automatic selection.
     func attachExternalSubtitle(_ subtitle: StremioSubtitleCandidate, remember: Bool = true) async throws {
-        guard let engine = playbackEngine else { throw NSError(domain: "PlayerError", code: -1, userInfo: [NSLocalizedDescriptionKey: String(localized: "The player isn’t ready")]) }
         guard let remoteURL = URL(string: subtitle.url) else {
             throw NSError(domain: "PlayerError", code: -2, userInfo: [NSLocalizedDescriptionKey: String(localized: "Invalid subtitle URL")])
         }
 
-        let (data, _) = try await URLSession.shared.data(from: remoteURL)
-        let tempDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("FlixorMac-StremioSubs", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true, attributes: nil)
-
-        let fileExtension: String = {
-            if let format = subtitle.format, !format.isEmpty {
-                return format
-            }
-            return remoteURL.pathExtension.isEmpty ? "srt" : remoteURL.pathExtension
-        }()
-        let localURL = tempDirectory.appendingPathComponent("\(subtitle.id).\(fileExtension)")
-        try data.write(to: localURL, options: .atomic)
-
-        cleanupExternalSubtitleFiles()
-        externalSubtitleTempFiles = [localURL]
-        engine.clearExternalSubtitleTracks()
-        engine.addExternalSubtitleFile(path: localURL.path, title: subtitle.addonName ?? subtitle.lang.uppercased(), language: subtitle.lang, select: true)
+        let title = item.id
+        let data = try await Self.subtitleData(URLRequest(url: remoteURL, timeoutInterval: 20))
+        guard item.id == title else { return }
+        let format = subtitle.format.flatMap { $0.isEmpty ? nil : $0 } ?? (remoteURL.pathExtension.isEmpty ? "srt" : remoteURL.pathExtension)
+        try showSubtitleFile(data, name: "\(subtitle.id).\(format)", title: subtitle.addonName ?? subtitle.lang.uppercased(), language: subtitle.lang)
         selectedExternalSubtitleId = subtitle.id
         if remember {
             subtitlesEnabled = true
@@ -482,13 +474,42 @@ extension PlayerViewModel {
         }
 
         try? await Task.sleep(nanoseconds: 200_000_000)
-        loadTracks()
+        readTracks()
+        refreshSubtitleCues()
 
         AppLogger.shared.info("[Stremio] External subtitle loaded", data: [
             "subtitleId": subtitle.id,
             "language": subtitle.lang,
-            "path": localURL.path,
         ])
+    }
+
+    /// The file's contents; an error page or an empty answer is not a subtitle file.
+    static func subtitleData(_ request: URLRequest) async throws -> Data {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 200
+        guard (200..<300).contains(status), !data.isEmpty, !data.starts(with: Data("<!DOCTYPE".utf8)), !data.starts(with: Data("<html".utf8)) else {
+            throw NSError(domain: "PlayerError", code: status, userInfo: [NSLocalizedDescriptionKey: String(localized: "The server sent no subtitles (error \(status))")])
+        }
+        return data
+    }
+
+    /// Replaces the subtitle file added before, and shows this one.
+    func showSubtitleFile(_ data: Data, name: String, title: String?, language: String?) throws {
+        guard let engine = playbackEngine else {
+            throw NSError(domain: "PlayerError", code: -1, userInfo: [NSLocalizedDescriptionKey: String(localized: "The player isn’t ready")])
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("FlixorMac-StremioSubs", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Ids come from addons: a slash in one is not a folder.
+        let file = folder.appendingPathComponent(name.replacingOccurrences(of: "/", with: "_"))
+        cleanupExternalSubtitleFiles()
+        try data.write(to: file, options: .atomic)
+        externalSubtitleTempFiles = [file]
+        externalSubtitleTitle = title
+        externalSubtitleLanguage = language
+        plexSubtitleFile = nil
+        failedSubtitleId = nil
+        engine.addExternalSubtitleFile(path: file.path, title: title, language: language, select: true)
     }
 
     func cleanupExternalSubtitleFiles() {

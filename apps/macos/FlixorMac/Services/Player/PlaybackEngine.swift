@@ -39,6 +39,16 @@ enum PlaybackEngineEvent: String {
     case fileStopped
 }
 
+/// Why a title didn't play.
+struct PlaybackFailure {
+    /// For the viewer; never holds addresses or tokens.
+    let message: String
+    /// The engine can't handle the file itself. A connection problem is not one.
+    let isFormat: Bool
+    /// A live channel brought no picture and the engine can't tell the connection from the format.
+    var isUnclear = false
+}
+
 /// How a file was opened, so a second reader (thumbnails, X-Ray) can open it the same way.
 /// `headerFields` and `reconnectOptions` are in mpv's format: those readers still use mpv.
 struct MediaLoadOptions {
@@ -68,6 +78,10 @@ protocol PlaybackEngine: AnyObject {
     /// Called when a subtitle cue appears. Set only while cues are needed.
     var onSubtitleCueShown: ((ShownSubtitleCue) -> Void)? { get set }
 
+    var backend: PlayerBackend { get }
+    /// Set before `.fileError` when the engine knows more.
+    var lastFailure: PlaybackFailure? { get }
+
     /// The view that shows the video. The engine is ready once it is in a window.
     func makeVideoView() -> PlayerVideoHostView
     var isInitialized: Bool { get }
@@ -95,6 +109,8 @@ protocol PlaybackEngine: AnyObject {
     /// Exact position; `.position` changes are throttled.
     var currentTimePosition: Double? { get }
     var currentDuration: Double? { get }
+    /// How far ahead the file has been read, on the playback clock.
+    var bufferedPosition: Double? { get }
     /// Path or URL of the loaded file, nil until it has loaded.
     var currentPath: String? { get }
     var currentLoadOptions: MediaLoadOptions? { get }
@@ -124,8 +140,12 @@ protocol PlaybackEngine: AnyObject {
     func setSubtitleFilterSDH(_ enabled: Bool)
     /// Positive delays audio.
     func setAudioDelay(_ seconds: Double)
+    /// False when someone else mixes sound and picture (a stream Apple's player opens itself).
+    var canDelayAudio: Bool { get }
     /// Positive delays subtitles.
     func setSubtitleDelay(_ seconds: Double)
+    /// Keeps subtitles clear of the bottom `points` of the view (the player's controls).
+    func raiseSubtitles(above points: CGFloat)
     /// - Parameter zoomFactor: Used by `.zoom` only.
     func applyAspect(_ mode: PlayerAspectMode, zoomFactor: Double)
 
@@ -136,6 +156,19 @@ protocol PlaybackEngine: AnyObject {
     func nextChapter()
 
     func fetchPerformanceStats(_ completion: @escaping (PerformanceStats) -> Void)
+    func fetchPlaybackFacts(_ completion: @escaping (PlaybackFacts) -> Void)
+
+    /// How this file's Dolby Vision can be shown; empty when there is nothing to choose.
+    var dolbyVisionOptions: [DolbyVisionOption] { get }
+    var dolbyVisionChoice: DolbyVisionChoice { get }
+    /// Remembered for the file; the next load of it uses the choice.
+    func chooseDolbyVision(_ choice: DolbyVisionChoice)
+}
+
+extension PlaybackEngine {
+    var dolbyVisionOptions: [DolbyVisionOption] { [] }
+    var dolbyVisionChoice: DolbyVisionChoice { .automatic }
+    func chooseDolbyVision(_ choice: DolbyVisionChoice) {}
 }
 
 extension PlaybackEngine {
@@ -190,6 +223,14 @@ struct PlayerTrack {
     var hearingImpaired: Bool = false
     /// Path or URL of an external track (sub-add / sidecar files), nil for embedded tracks.
     var externalFilename: String?
+    /// FFmpeg's name ("eac3", "subrip").
+    var codec: String?
+    var channels: Int?
+    /// "Dolby Atmos" or "DTS:X" when the track carries objects.
+    var objects: String?
+    var isCommentary: Bool = false
+    /// Describes the picture for viewers who can't see it.
+    var isAudioDescription: Bool = false
 
     /// Display name for the track
     var displayName: String {
@@ -197,9 +238,23 @@ struct PlayerTrack {
             return title
         }
         if let lang = lang, !lang.isEmpty {
-            return lang.uppercased()
+            return LanguageMatcher.displayName(for: lang)
         }
         return String(localized: "Track \(id)")
+    }
+
+    /// "English · Dolby Atmos · 5.1", what the name doesn't say; nil when nothing more is known.
+    var detail: String? {
+        var parts: [String?] = []
+        if title?.isEmpty == false, let lang, !lang.isEmpty { parts.append(LanguageMatcher.displayName(for: lang)) }
+        parts.append(objects ?? PlaybackFormat.codec(codec))
+        if type == "audio" { parts.append(PlaybackFormat.layout(channels)) }
+        if isCommentary { parts.append(String(localized: "Commentary")) }
+        if isAudioDescription { parts.append(String(localized: "Audio Description")) }
+        if forced { parts.append(String(localized: "Forced")) }
+        if hearingImpaired { parts.append(String(localized: "SDH")) }
+        let known = parts.compactMap { $0 }
+        return known.isEmpty ? nil : known.joined(separator: " · ")
     }
 }
 

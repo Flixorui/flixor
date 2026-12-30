@@ -91,6 +91,7 @@ private struct AudioTabContent: View {
                     ForEach(viewModel.availableAudioTracks, id: \.id) { track in
                         TrackRow(
                             title: track.displayName,
+                            detail: track.detail,
                             isSelected: track.id == viewModel.currentAudioTrackId
                         ) {
                             viewModel.setAudioTrack(track.id)
@@ -100,19 +101,26 @@ private struct AudioTabContent: View {
                 .padding(.horizontal, DS.Space.s12)
                 .padding(.vertical, DS.Space.s8)
             }
-            .frame(maxHeight: 150)
+            .frame(maxHeight: 220)
 
             Divider().background(Color.white.opacity(0.1))
 
             // Audio Sync
-            SyncOffsetControl(
-                label: "Audio Sync",
-                value: viewModel.audioDelay,
-                onDecrement: { viewModel.setAudioDelay(max(-2.0, viewModel.audioDelay - 0.05)) },
-                onIncrement: { viewModel.setAudioDelay(min(2.0, viewModel.audioDelay + 0.05)) },
-                onReset: { viewModel.setAudioDelay(0) }
-            )
-            .padding(DS.Space.s12)
+            if viewModel.playbackEngine?.canDelayAudio == true {
+                SyncOffsetControl(
+                    label: "Audio Sync",
+                    value: viewModel.audioDelay,
+                    onDecrement: { viewModel.setAudioDelay(max(-2.0, viewModel.audioDelay - 0.05)) },
+                    onIncrement: { viewModel.setAudioDelay(min(2.0, viewModel.audioDelay + 0.05)) },
+                    onReset: { viewModel.setAudioDelay(0) }
+                )
+                .padding(DS.Space.s12)
+            } else {
+                Text("Audio sync isn’t available for this stream")
+                    .font(.flixor(.footnote))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .padding(DS.Space.s12)
+            }
         }
     }
 }
@@ -140,6 +148,10 @@ private struct SubtitlesTabContent: View {
         }
     }
 
+    private func state(of id: String) -> TrackRow.LoadState {
+        viewModel.loadingSubtitleId == id ? .loading : viewModel.failedSubtitleId == id ? .failed : .ready
+    }
+
     private var tracksPage: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Track Selection
@@ -153,7 +165,9 @@ private struct SubtitlesTabContent: View {
                         ForEach(viewModel.availableSubtitleTracks, id: \.id) { track in
                             TrackRow(
                                 title: track.displayName,
-                                isSelected: track.id == viewModel.currentSubtitleTrackId && viewModel.selectedExternalSubtitleId == nil
+                                detail: track.detail,
+                                isSelected: track.id == viewModel.currentSubtitleTrackId && viewModel.selectedExternalSubtitleId == nil,
+                                state: state(of: "\(track.id)")
                             ) {
                                 viewModel.setSubtitleTrack(track.id)
                             }
@@ -169,8 +183,10 @@ private struct SubtitlesTabContent: View {
 
                             ForEach(viewModel.availableExternalSubtitleOptions) { subtitle in
                                 TrackRow(
-                                    title: "\(subtitle.lang.uppercased()) • \(subtitle.addonName ?? "Stremio")",
-                                    isSelected: subtitle.id == viewModel.selectedExternalSubtitleId
+                                    title: LanguageMatcher.displayName(for: subtitle.lang),
+                                    detail: subtitle.addonName ?? "Stremio",
+                                    isSelected: subtitle.id == viewModel.selectedExternalSubtitleId,
+                                    state: state(of: subtitle.id)
                                 ) {
                                     viewModel.loadExternalSubtitle(subtitle)
                                 }
@@ -181,7 +197,7 @@ private struct SubtitlesTabContent: View {
                 .padding(.horizontal, DS.Space.s12)
                 .padding(.vertical, DS.Space.s8)
             }
-            .frame(maxHeight: 150)
+            .frame(maxHeight: 220)
 
             Divider().background(Color.white.opacity(0.1))
 
@@ -211,8 +227,13 @@ private struct SubtitlesTabContent: View {
 
 private struct TrackRow: View {
     @Environment(\.flixorTheme) private var theme
+    enum LoadState { case ready, loading, failed }
+
     let title: String
+    /// "Dolby Atmos · 5.1", "Forced".
+    var detail: String? = nil
     let isSelected: Bool
+    var state = LoadState.ready
     let action: () -> Void
 
     var body: some View {
@@ -222,12 +243,31 @@ private struct TrackRow: View {
                     .font(.flixorIcon(DS.Icon.md))
                     .foregroundStyle(isSelected ? theme.accent : .white.opacity(0.3))
 
-                Text(title)
-                    .font(.flixor(.callout))
-                    .foregroundStyle(isSelected ? .white : .white.opacity(0.7))
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.flixor(.callout))
+                        .foregroundStyle(isSelected ? .white : .white.opacity(0.7))
+                        .lineLimit(1)
+                    if let detail, !detail.isEmpty {
+                        Text(detail)
+                            .font(.flixor(.caption))
+                            .foregroundStyle(.white.opacity(0.5))
+                            .lineLimit(1)
+                    }
+                }
 
                 Spacer()
+
+                switch state {
+                case .ready: EmptyView()
+                case .loading: ProgressView().controlSize(.small)
+                case .failed:
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.flixorIcon(DS.Icon.sm))
+                        .foregroundStyle(.orange)
+                        .help("The subtitles couldn’t be loaded")
+                        .accessibilityLabel("The subtitles couldn’t be loaded")
+                }
             }
             .padding(.vertical, DS.Space.s8)
             .padding(.horizontal, DS.Space.s10)

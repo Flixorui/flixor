@@ -184,11 +184,7 @@ struct AskFlixorLayer: View {
                     Image(systemName: "sparkles")
                     Text("Ask Flixor").font(.flixor(.callout, weight: .bold))
                     if model.unread > 0 {
-                        Text(model.unread == 1 ? String(localized: "1 new") : String(localized: "\(model.unread) new"))
-                            .font(.flixor(.micro, weight: .bold))
-                            .foregroundStyle(Color(hex: 0x5B21B6))
-                            .padding(.horizontal, 6).padding(.vertical, 1)
-                            .background(Capsule().fill(.white))
+                        AskUnreadBadge(count: model.unread)
                     } else if model.isSending {
                         ProgressView().controlSize(.small).tint(.white)
                     }
@@ -202,7 +198,7 @@ struct AskFlixorLayer: View {
             .buttonStyle(.plain)
             .help("Show Ask Flixor (⌘J)")
         } else {
-            AskFlixorLauncher { withAnimation(DS.Motion.standard) { store.isOpen = true } }
+            AskFlixorLauncher(unread: model.unread, isAnswering: model.isSending) { withAnimation(DS.Motion.standard) { store.isOpen = true } }
         }
     }
 
@@ -806,6 +802,8 @@ struct AskChatView: View {
         switch target {
         case .title(let item):
             router.push(DetailsNavigationItem(item: item), on: tab)
+        case .play(let destination):
+            router.push(destination, on: tab)
         case .person(let person):
             router.push(PersonRoute(tmdbId: String(person.id), name: person.name, profilePath: person.profilePath), on: tab)
         case .entity(let entity):
@@ -845,6 +843,7 @@ struct AskChatView: View {
 
 enum AskOpenTarget {
     case title(MediaItem)
+    case play(PlayerDestination)
     case person(AskPersonCard)
     case entity(AskEntityCard)
 }
@@ -1023,20 +1022,25 @@ private struct AskMessageView: View {
     private var cards: some View {
         if width >= 560 && message.cards.count >= 2 {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 150), spacing: 10, alignment: .top)], alignment: .leading, spacing: 12) {
-                ForEach(message.cards) { card in AskPosterTile(card: card) { open(.title(card.item)) } }
+                ForEach(message.cards) { card in AskPosterTile(card: card, onPlay: play(card)) { open(.title(card.item)) } }
             }
         } else if message.cards.count >= 4 {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 10) {
-                    ForEach(message.cards) { card in AskPosterTile(card: card) { open(.title(card.item)) }.frame(width: 96) }
+                    ForEach(message.cards) { card in AskPosterTile(card: card, onPlay: play(card)) { open(.title(card.item)) }.frame(width: 96) }
                 }
                 .padding(.vertical, 2)
             }
         } else {
             VStack(spacing: 6) {
-                ForEach(message.cards) { card in AskCardRow(card: card) { open(.title(card.item)) } }
+                ForEach(message.cards) { card in AskCardRow(card: card, onPlay: play(card)) { open(.title(card.item)) } }
             }
         }
+    }
+
+    /// Plays a movie on Plex straight away; nil for anything that needs its Details page first.
+    private func play(_ card: AskTitleCard) -> (() -> Void)? {
+        CardActions.playDestination(for: card.item).map { destination in { open(.play(destination)) } }
     }
 
     private func markdown(_ text: String) -> AttributedString {
@@ -1145,8 +1149,30 @@ private struct AskSmallAction: View {
 
 // MARK: - Cards and chips
 
+/// White play circle on a card that can start right away.
+private struct AskPlayButton: View {
+    let title: String
+    var size: CGFloat = 28
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "play.fill")
+                .font(.system(size: size * 0.4, weight: .bold))
+                .foregroundStyle(.black)
+                .frame(width: size, height: size)
+                .background(Circle().fill(.white))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help("Play \(title)")
+        .accessibilityLabel(Text("Play \(title)"))
+    }
+}
+
 private struct AskCardRow: View {
     let card: AskTitleCard
+    var onPlay: (() -> Void)?
     let onOpen: () -> Void
     @State private var isHovered = false
     @Environment(\.flixorTheme) private var theme
@@ -1173,6 +1199,7 @@ private struct AskCardRow: View {
                     }
                 }
                 Spacer(minLength: 4)
+                if let onPlay { AskPlayButton(title: card.item.title, action: onPlay) }
                 Image(systemName: "chevron.right").font(.flixor(.caption, weight: .semibold)).foregroundStyle(theme.textTertiary)
             }
             .padding(DS.Space.s6)
@@ -1183,11 +1210,16 @@ private struct AskCardRow: View {
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .help("Open \(card.item.title)")
+        .contextMenu {
+            if let onPlay { Button("Play", action: onPlay) }
+            Button("Open Details", action: onOpen)
+        }
     }
 }
 
 private struct AskPosterTile: View {
     let card: AskTitleCard
+    var onPlay: (() -> Void)?
     let onOpen: () -> Void
     @State private var isHovered = false
     @Environment(\.flixorTheme) private var theme
@@ -1223,6 +1255,9 @@ private struct AskPosterTile: View {
                             .padding(6)
                     }
                 }
+                .overlay {
+                    if let onPlay, isHovered { AskPlayButton(title: card.item.title, size: 36, action: onPlay) }
+                }
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(isHovered ? 0.45 : 0.08), lineWidth: 1))
                 Text(card.item.title).font(.flixor(.footnote, weight: .semibold)).lineLimit(1)
                 Text(card.note ?? card.item.year.map(String.init) ?? "")
@@ -1232,6 +1267,10 @@ private struct AskPosterTile: View {
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .help("Open \(card.item.title)")
+        .contextMenu {
+            if let onPlay { Button("Play", action: onPlay) }
+            Button("Open Details", action: onOpen)
+        }
     }
 }
 
@@ -1355,22 +1394,52 @@ private struct AskFlow: Layout {
 
 /// The ✦ button in the window corner that opens Ask Flixor.
 struct AskFlixorLauncher: View {
+    /// Answers that arrived while the window was closed.
+    var unread = 0
+    var isAnswering = false
     let action: () -> Void
     @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "sparkles")
-                .font(.flixor(.title3, weight: .semibold))
-                .foregroundStyle(.white)
+            ZStack {
+                if isAnswering && unread == 0 {
+                    ProgressView().controlSize(.small).tint(.white)
+                } else {
+                    Image(systemName: "sparkles")
+                        .font(.flixor(.title3, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+            }
                 .frame(width: 46, height: 46)
                 .background(Circle().fill(Color(hex: 0x7C3AED).opacity(isHovered ? 1 : 0.85)))
                 .overlay(Circle().strokeBorder(Color.white.opacity(0.2), lineWidth: 1))
                 .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
+                .overlay(alignment: .topTrailing) {
+                    if unread > 0 { AskUnreadBadge(count: unread).fixedSize().offset(x: 10, y: -6) }
+                }
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help("Ask Flixor (⌘J)")
+        .help(isAnswering ? "Ask Flixor is answering (⌘J)" : "Ask Flixor (⌘J)")
         .accessibilityLabel(Text("Ask Flixor"))
+        .accessibilityValue(Text(unread > 0 ? AskUnreadBadge.label(unread) : isAnswering ? String(localized: "Answering") : ""))
+    }
+}
+
+/// "1 new", on the pill and the round button.
+private struct AskUnreadBadge: View {
+    let count: Int
+
+    static func label(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 new") : String(localized: "\(count) new")
+    }
+
+    var body: some View {
+        Text(Self.label(count))
+            .font(.flixor(.micro, weight: .bold))
+            .foregroundStyle(Color(hex: 0x5B21B6))
+            .padding(.horizontal, 6).padding(.vertical, 1)
+            .background(Capsule().fill(.white))
     }
 }

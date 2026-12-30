@@ -13,6 +13,7 @@ struct EpisodesTabContent: View {
     let layout: DetailsLayoutMetrics
     @ObservedObject var episodeState: DetailsEpisodeStateModel
     let onPlayEpisode: (DetailsViewModel.Episode) -> Void
+    let onChooseEpisodeCopy: (DetailsViewModel.Episode) -> Void
     let onStremioEpisode: (DetailsViewModel.Episode) -> Void
 
     @ObservedObject private var profileSettings = ProfileSettings.shared
@@ -29,14 +30,14 @@ struct EpisodesTabContent: View {
     }
 
     private func episodeRowHasPlexSource(_ episode: DetailsViewModel.Episode) -> Bool {
-        episode.id.hasPrefix("plex:")
+        PlexRef.isPlex(episode.id)
     }
 
     private var episodeListHasPlexSource: Bool {
         if !vm.episodes.isEmpty {
             return vm.episodes.contains { episodeRowHasPlexSource($0) }
         }
-        return !currentSeasonUsesTMDBSource && (vm.plexRatingKey != nil || (vm.playableId?.hasPrefix("plex:") == true))
+        return !currentSeasonUsesTMDBSource && (vm.plexRatingKey != nil || (vm.playableId.map(PlexRef.isPlex) == true))
     }
 
     private func rowTapDisabled(for episode: DetailsViewModel.Episode) -> Bool {
@@ -118,6 +119,14 @@ struct EpisodesTabContent: View {
     private func episodeMenu(for episode: DetailsViewModel.Episode) -> some View {
         let watched = episodeState.isWatched(episode)
         let busy = isWatchActionInFlight(episode)
+        if episodeRowHasPlexSource(episode) {
+            Button {
+                onChooseEpisodeCopy(episode)
+            } label: {
+                Label("Play From…", systemImage: "server.rack")
+            }
+            Divider()
+        }
         Button {
             Task { await episodeState.setWatched(episode, watched: !watched, vm: vm) }
         } label: {

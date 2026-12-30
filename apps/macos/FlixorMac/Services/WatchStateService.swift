@@ -204,10 +204,6 @@ final class WatchStateService: ObservableObject {
     /// Ratings can be read and written.
     var canRate: Bool { isTraktConnected }
 
-    private var plexServer: PlexServerService? {
-        isStremioOnlyMode ? nil : FlixorCore.shared.plexServer
-    }
-
     // MARK: - Watched
 
     /// Marks a MediaItem watched.
@@ -237,6 +233,7 @@ final class WatchStateService: ObservableObject {
             await self.applyPlex(t, outcome) { plex, key in
                 try await plex.markWatched(ratingKey: key)
             }
+            self.mirror(.watched, t, outcome)
 
             if self.isTraktWatchSyncEnabled {
                 await self.addTraktHistory(t, outcome)
@@ -261,6 +258,7 @@ final class WatchStateService: ObservableObject {
             await self.applyPlex(t, outcome) { plex, key in
                 try await plex.markUnwatched(ratingKey: key)
             }
+            self.mirror(.unwatched, t, outcome)
 
             if self.isTraktWatchSyncEnabled {
                 if let items = self.traktItems(for: t) {
@@ -322,6 +320,10 @@ final class WatchStateService: ObservableObject {
             await self.applyPlex(t, outcome) { plex, key in
                 try await plex.removeFromContinueWatching(ratingKey: key)
             }
+            // On every server that has the title, or the row brings it back from the other one.
+            await self.applyToOtherCopies(of: t) { plex, key in
+                try await plex.removeFromContinueWatching(ratingKey: key)
+            }
 
             if self.isTraktWatchSyncEnabled {
                 let removal = await self.removeTraktPlayback(for: t, afterWrite: false)
@@ -350,6 +352,13 @@ final class WatchStateService: ObservableObject {
             case .movie, .episode:
                 await self.applyPlex(t, outcome) { plex, key in
                     try await plex.resetProgress(ratingKey: key)
+                }
+                if PlexServerPool.syncsWatchState {
+                    Task {
+                        await self.applyToOtherCopies(of: t) { plex, key in
+                            try await plex.resetProgress(ratingKey: key)
+                        }
+                    }
                 }
             default:
                 break
@@ -658,21 +667,49 @@ final class WatchStateService: ObservableObject {
         _ action: (PlexServerService, String) async throws -> Void
     ) async {
         guard isPlexItem(t) else { return }
-        guard let plex = plexServer else {
+        guard !isStremioOnlyMode, FlixorCore.shared.plexServer != nil else {
             outcome.fail(.plex, message: isStremioOnlyMode ? String(localized: "not used in Stremio-only mode") : String(localized: "no server connected"))
             return
         }
-        guard let key = t.plexRatingKey else {
+        guard let scopedKey = t.plexRatingKey else {
             outcome.fail(.plex, message: Self.notOnServerMessage(for: t.kind))
             return
         }
         do {
-            try await action(plex, key)
-            outcome.succeed(.plex)
+            let target = try APIClient.shared.plexTarget(scopedKey)
+            do {
+                try await action(target.service, target.key)
+                outcome.succeed(.plex)
+            } catch {
+                outcome.fail(.plex, error)
+            }
+            let showKey = t.showPlexRatingKey.map { PlexRef.split($0).ratingKey }
+            await target.service.invalidateWatchStateCache(ratingKeys: [target.key, showKey].compactMap { $0 })
         } catch {
             outcome.fail(.plex, error)
         }
-        await plex.invalidateWatchStateCache(ratingKeys: [key, t.showPlexRatingKey].compactMap { $0 })
+    }
+
+    /// Copies a change that worked to the title's copies on the other servers, in the background.
+    private func mirror(_ change: PlexWatchSync.Change, _ t: WatchStateTarget, _ outcome: Outcome) {
+        guard let key = t.plexRatingKey, outcome.succeeded.contains(.plex) else { return }
+        FlixorCore.shared.plexWatchSync.marked(change, key: key)
+    }
+
+    /// Runs a Plex action on the title's copies on the other servers. A server that fails is left as it is.
+    private func applyToOtherCopies(of t: WatchStateTarget, _ action: (PlexServerService, String) async throws -> Void) async {
+        let pool = FlixorCore.shared.plexPool
+        guard !isStremioOnlyMode, pool.active.count > 1, let key = t.plexRatingKey else { return }
+        let others = Set(await pool.allCopies(of: key).map(\.key)).subtracting([PlexRef.scopedKey(key)])
+        for other in others.sorted() {
+            guard let target = pool.resolve(other) else { continue }
+            do {
+                try await action(target.service, target.ratingKey)
+            } catch {
+                AppLogger.shared.info("[WatchState] another server's copy was not updated", data: ["key": other, "error": error.localizedDescription])
+            }
+            await target.service.invalidateWatchStateCache(ratingKeys: [target.ratingKey])
+        }
     }
 
     // MARK: - Private: Trakt

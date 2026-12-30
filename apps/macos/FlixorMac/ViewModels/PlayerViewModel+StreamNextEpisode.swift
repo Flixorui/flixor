@@ -31,6 +31,7 @@ extension PlayerViewModel {
             self.streamNextEpisodeInfo = result.next
             self.seasonEpisodes = result.seasonEpisodes.map { $0.episodeMetadata(baseId: ref.baseId) }
             self.nextEpisode = result.next?.episodeMetadata(baseId: ref.baseId)
+            self.updateRemoteCommands()
             print("📺 [Player] Stream next episode: \(result.next.map { "\($0.label) \($0.title)" } ?? "none")")
         }
     }

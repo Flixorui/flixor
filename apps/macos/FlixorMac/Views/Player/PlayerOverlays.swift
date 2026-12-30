@@ -35,15 +35,9 @@ struct PlayerLoadingOverlay: View {
                         .font(.flixor(.headline, weight: .semibold))
                         .foregroundStyle(.white)
 
-                    if viewModel.isTranscoding {
-                        Text("Starting transcode...")
-                            .font(.flixor(.callout))
-                            .foregroundStyle(.white.opacity(0.7))
-                    } else {
-                        Text("Loading direct play...")
-                            .font(.flixor(.callout))
-                            .foregroundStyle(.white.opacity(0.7))
-                    }
+                    Text(viewModel.selectedQuality == .original ? "Opening the original file…" : "Plex is preparing the stream…")
+                        .font(.flixor(.callout))
+                        .foregroundStyle(.white.opacity(0.7))
                 }
             }
         }
@@ -58,45 +52,59 @@ struct PlayerErrorOverlay: View {
     let onRetry: () -> Void
     /// Offered when another source can be tried (addon streams).
     var onChooseSource: (() -> Void)? = nil
+    /// Offered before macOS 26 when AetherEngine can't play the title.
+    var onPlayWithMPV: (() -> Void)? = nil
+    /// Offered with MPV for Plex titles whose original file failed.
+    var onStreamFromPlex: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: DS.Space.s16) {
-            Image(systemName: "exclamationmark.triangle")
+            Image(systemName: onPlayWithMPV == nil ? "exclamationmark.triangle" : "play.rectangle.on.rectangle")
                 .font(.flixorIcon(DS.Icon.huge))
-                .foregroundStyle(.orange)
+                .foregroundStyle(onPlayWithMPV == nil ? Color.orange : .white)
 
-            Text("Playback Error")
+            Text(onPlayWithMPV == nil ? "Playback Error" : "Play this title with MPV?")
                 .font(.title2.bold())
                 .foregroundStyle(.white)
 
-            Text(message)
-                .font(.body)
-                .foregroundStyle(.white.opacity(0.8))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, DS.Space.s40)
+            if onPlayWithMPV != nil {
+                Text("AetherEngine can’t play this title on this version of macOS. MPV, Flixor’s second player, may be able to. Your other titles keep using AetherEngine.")
+                    .font(.body)
+                    .foregroundStyle(.white.opacity(0.9))
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 520)
+            }
+
+            if !message.isEmpty {
+                Text(message)
+                    .font(onPlayWithMPV == nil ? .body : .callout)
+                    .foregroundStyle(.white.opacity(onPlayWithMPV == nil ? 0.8 : 0.6))
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 640)
+                    .padding(.horizontal, DS.Space.s40)
+            }
 
             HStack(spacing: DS.Space.s12) {
-                Button("Close") {
-                    onClose()
-                }
-                .buttonStyle(.bordered)
-
-                if let onChooseSource {
-                    Button("Retry") {
-                        onRetry()
-                    }
+                Button("Close", action: onClose)
                     .buttonStyle(.bordered)
 
-                    Button("Choose another source") {
-                        onChooseSource()
+                if let onPlayWithMPV {
+                    if let onChooseSource {
+                        Button("Choose another source", action: onChooseSource).buttonStyle(.bordered)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityLabel("Choose another source for this title")
+                    if let onStreamFromPlex {
+                        Button("Let Plex convert it", action: onStreamFromPlex).buttonStyle(.bordered)
+                    }
+                    Button("Play with MPV", action: onPlayWithMPV)
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                } else if let onChooseSource {
+                    Button("Retry", action: onRetry).buttonStyle(.bordered)
+                    Button("Choose another source", action: onChooseSource)
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityLabel("Choose another source for this title")
                 } else {
-                    Button("Retry") {
-                        onRetry()
-                    }
-                    .buttonStyle(.borderedProminent)
+                    Button("Retry", action: onRetry).buttonStyle(.borderedProminent)
                 }
             }
         }

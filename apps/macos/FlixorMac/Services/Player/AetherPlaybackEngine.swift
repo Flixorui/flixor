@@ -18,6 +18,8 @@ import FlixorAether
 private enum SharedAetherEngine {
     static let engine: AetherEngine? = {
         AetherTrust.install()
+        // The engine explains each Profile 7 decision in one line; the player's info shows it.
+        EngineLog.handler = { DualLayerNote.record($0) }
         do {
             return try AetherEngine()
         } catch {
@@ -58,21 +60,25 @@ final class AetherPlaybackEngine: @preconcurrency PlaybackEngine {
     var onEvent: ((PlaybackEngineEvent) -> Void)?
     var onSubtitleCueShown: ((ShownSubtitleCue) -> Void)?
 
+    let backend = PlayerBackend.aether
     let startsAtPosition = true
+    private(set) var lastFailure: PlaybackFailure?
 
     private(set) var isInitialized = false
     private(set) var isShutDown = false
 
-    private let engine = SharedAetherEngine.engine
+    let engine = SharedAetherEngine.engine
     private let subtitles = SubtitleOverlayView(frame: .zero)
-    private weak var videoView: AetherVideoHostView?
+    fileprivate(set) weak var videoView: PlayerVideoHostView?
     private var cancellables: Set<AnyCancellable> = []
     private var settingsObserver: NSObjectProtocol?
 
     // The file being played
     private var loadTask: Task<Void, Never>?
     private var generation = 0
-    private var isLoaded = false
+    private(set) var isLoaded = false
+    /// What the file was opened with.
+    private(set) var options = LoadOptions()
     private var isLive = false
     private var reportedEnd = false
     private var loadedURL: String?
@@ -82,6 +88,11 @@ final class AetherPlaybackEngine: @preconcurrency PlaybackEngine {
     /// Paths of the subtitle files added while playing, by track id.
     private var externalSubtitles: [Int: String] = [:]
     private var lastAudioTracks: [TrackInfo] = []
+    // Dolby Vision for this file (AetherPlaybackEngine+Info.swift)
+    var dolbyVisionFile: String?
+    var dolbyVisionChoice = DolbyVisionChoice.automatic
+    var dolbyVisionContents: (hdr10Plus: Bool, layer: DolbyVisionEnhancementLayer?)?
+    var dolbyVisionProbedFile: String?
     private var probedDuration = 0.0
     private var selectedSubtitle: Int?
     /// Chosen again once a channel opened for another audio track is up.
@@ -101,6 +112,12 @@ final class AetherPlaybackEngine: @preconcurrency PlaybackEngine {
 
     // Buffering
     private var phaseBuffering = false
+    /// The connection dropped. The title plays on from what is already loaded, so by itself
+    /// this is not buffering: that starts when the clock stops.
+    private var sourceDropped = false
+    private var secondsStopped = 0
+    private var clockStopped: Bool { secondsStopped >= (sourceDropped ? 1 : 2) }
+    private var checkedTime = -1.0
     private var pictureStopped = false
     private var secondsWithoutFrames = 0
     private var reportedBuffering = false
@@ -142,9 +159,10 @@ final class AetherPlaybackEngine: @preconcurrency PlaybackEngine {
         }
         on(engine.$playbackPhase) { me, phase in
             switch phase {
-            case .rebuffering, .stalled: me.phaseBuffering = true
+            case .rebuffering: me.phaseBuffering = true
             default: me.phaseBuffering = false
             }
+            if case .stalled = phase { me.sourceDropped = true } else { me.sourceDropped = false }
             me.reportBuffering()
         }
         on(engine.$hasFirstFrameReadyForDisplay.removeDuplicates()) { me, ready in
@@ -220,6 +238,7 @@ final class AetherPlaybackEngine: @preconcurrency PlaybackEngine {
     private func fail(_ message: String) {
         guard !reportedEnd else { return }
         let info = engine?.errorInfo
+        lastFailure = Self.failure(info, message: Self.withoutToken(info?.message ?? message))
         AppLogger.shared.error("[Player] AetherEngine failed", data: [
             "error": Self.withoutToken(info?.message ?? message), "kind": info?.kind.rawValue ?? "",
         ])
@@ -232,7 +251,7 @@ final class AetherPlaybackEngine: @preconcurrency PlaybackEngine {
     }
 
     private func reportBuffering() {
-        let buffering = isLoaded && (phaseBuffering || pictureStopped)
+        let buffering = isLoaded && (phaseBuffering || pictureStopped || clockStopped)
         guard buffering != reportedBuffering else { return }
         reportedBuffering = buffering
         onChange?(.buffering(buffering))
@@ -241,10 +260,19 @@ final class AetherPlaybackEngine: @preconcurrency PlaybackEngine {
     /// A source that stops delivering can leave the clock running over a frozen picture. No
     /// frames for four seconds counts as buffering, so the player's own recovery starts.
     private func checkPicture() {
+        if let engine, SharedAetherEngine.owner === self, isLoaded, isRunning, seekTask == nil {
+            let time = engine.clock.currentTime
+            secondsStopped = abs(time - checkedTime) < 0.1 ? secondsStopped + 1 : 0
+            checkedTime = time
+        } else {
+            secondsStopped = 0
+            checkedTime = -1
+        }
         guard let engine, SharedAetherEngine.owner === self, isLoaded, isRunning, seekTask == nil,
               engine.sourceVideoWidth > 0, let fps = engine.liveTelemetry?.observedFps else {
             secondsWithoutFrames = 0
-            if pictureStopped { pictureStopped = false; reportBuffering() }
+            pictureStopped = false
+            reportBuffering()
             return
         }
         secondsWithoutFrames = fps < 0.5 ? secondsWithoutFrames + 1 : 0
@@ -264,7 +292,7 @@ final class AetherPlaybackEngine: @preconcurrency PlaybackEngine {
     fileprivate func viewEnteredWindow() { isInitialized = engine != nil }
 
     fileprivate func applyDynamicRange() {
-        guard #available(macOS 26, *), let picture = videoView?.picture else { return }
+        guard #available(macOS 26, *), let picture = (videoView as? AetherVideoHostView)?.picture else { return }
         // Only the layer that shows the video honours this, and the engine replaces it between routes.
         let range: CALayer.DynamicRange = UserDefaults.standard.hdrEnabled ? .high : .standard
         picture.layer?.sublayers?.forEach { if $0.preferredDynamicRange != range { $0.preferredDynamicRange = range } }
@@ -306,12 +334,16 @@ final class AetherPlaybackEngine: @preconcurrency PlaybackEngine {
         let generation = generation
         isLoaded = false
         reportedEnd = false
+        lastFailure = nil
         isLive = live
         loadedURL = nil
         wantsPause = false
         // Skipping before the picture is up counts from here.
         lastPosition = startAt ?? -1
         phaseBuffering = false
+        sourceDropped = false
+        secondsStopped = 0
+        checkedTime = -1
         pictureStopped = false
         secondsWithoutFrames = 0
         reportedBuffering = false
@@ -336,12 +368,15 @@ final class AetherPlaybackEngine: @preconcurrency PlaybackEngine {
 
         print("📺 [Aether] Loading: \(logLabel ?? source.host ?? source.lastPathComponent)")
         onEvent?(.fileStarted)
+        openDolbyVisionFile(source)
+        DualLayerNote.reset()
         var options = makeOptions(headers: headers)
         if live {
             options.isLive = true
             // Pausing keeps the place for this long; "Go to live" jumps over it.
             options.dvrWindowSeconds = Self.liveWindow
         }
+        self.options = options
         loadTask = Task { [weak self] in
             do {
                 let probe = try await engine.load(url: source, startPosition: startAt.flatMap { $0 > 1 ? $0 : nil }, options: options, audioSourceStreamIndex: audioTrack.map(Int32.init))
@@ -378,14 +413,10 @@ final class AetherPlaybackEngine: @preconcurrency PlaybackEngine {
             options.preferredAudioLanguages = [language]
         }
         options.audioShaping = Self.audioShaping
-        // 128 MB is mpv's default and the engine's own 10 segments (about 40 s).
-        options.forwardBufferSegments = max(4, 10 * defaults.bufferSize / 128)
+        AetherOptions.apply(defaults, to: &options)
+        AetherOptions.apply(dolbyVisionChoice, to: &options)
         // Macs with an HDR screen show Dolby Vision through the system; Profile 7 asks for this.
         options.panelPresentsDolbyVision = (videoView?.window?.screen ?? .main)?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1 > 1
-        #if FLIXOR_LIVE_TV
-        // Personal edition only: both Dolby Vision Profile 7 layers. Others fold the second one in.
-        options.preferDualLayerDolbyVision = true
-        #endif
         return options
     }
 
@@ -447,7 +478,7 @@ final class AetherPlaybackEngine: @preconcurrency PlaybackEngine {
                 engine.stop()
                 SharedAetherEngine.owner = nil
             }
-            if let videoView { engine.unbind(view: videoView.picture) }
+            if let view = videoView as? AetherVideoHostView { engine.unbind(view: view.picture) }
         }
         completion?()
     }
@@ -497,6 +528,11 @@ final class AetherPlaybackEngine: @preconcurrency PlaybackEngine {
         let duration = engine.duration > 0 ? engine.duration : probedDuration
         return duration > 0 ? duration : nil
     }
+    var bufferedPosition: Double? {
+        guard let engine, isLoaded, engine.clock.bufferedPosition > 0 else { return nil }
+        // Reported on the file's own clock, which need not start at 0.
+        return engine.clock.bufferedPosition - (engine.clock.sourceTime - engine.clock.currentTime)
+    }
     var currentPath: String? { loadedURL }
     var allowsBackgroundNetworkLoads: Bool {
         isLoaded && !reportedBuffering && engine?.hasFirstFrameReadyForDisplay == true
@@ -545,6 +581,11 @@ final class AetherPlaybackEngine: @preconcurrency PlaybackEngine {
         track.isDefault = info.isDefault
         track.forced = info.isForced
         track.hearingImpaired = info.isHearingImpaired
+        track.codec = info.codec.isEmpty ? nil : info.codec
+        track.channels = info.channels > 0 ? info.channels : nil
+        track.objects = info.isAtmos ? "Dolby Atmos" : info.isDTSX ? "DTS:X" : nil
+        track.isCommentary = info.isCommentary
+        track.isAudioDescription = info.isVisualImpaired
         track.externalFilename = externalSubtitles[info.id]
         return track
     }
@@ -675,6 +716,9 @@ final class AetherPlaybackEngine: @preconcurrency PlaybackEngine {
 
     func setSubtitleFilterSDH(_ enabled: Bool) { subtitles.filterSDH = enabled }
     func setSubtitleDelay(_ seconds: Double) { subtitles.delay = seconds }
+    func raiseSubtitles(above points: CGFloat) { subtitles.raise = points }
+    var canDelayAudio: Bool { engine?.videoRoute != .remoteBypass }
+
     /// The engine allows two seconds either way.
     func setAudioDelay(_ seconds: Double) {
         guard let engine, isLoaded, engine.audioDelaySeconds != seconds else { return }
@@ -691,7 +735,7 @@ final class AetherPlaybackEngine: @preconcurrency PlaybackEngine {
         }
         subtitles.zoom = mode == .zoom ? zoomFactor : 1
         subtitles.aspect = mode
-        videoView?.zoom = mode == .zoom ? zoomFactor : 1
+        (videoView as? AetherVideoHostView)?.zoom = mode == .zoom ? zoomFactor : 1
     }
 
     // MARK: - Stills (seek-bar pictures and X-Ray)
@@ -764,8 +808,7 @@ final class AetherPlaybackEngine: @preconcurrency PlaybackEngine {
         guard let engine, isLoaded else { return }
 
         let format = engine.sourceVideoStreamFormat
-        stats.videoCodec = [engine.sourceVideoCodecName?.uppercased(), format?.profile].compactMap { $0 }.joined(separator: " ")
-        stats.videoFormat = Self.rangeName(engine)
+        stats.videoCodec = [PlaybackFormat.codec(engine.sourceVideoCodecName), format?.profile].compactMap { $0 }.joined(separator: " ")
         if engine.sourceVideoWidth > 0 {
             stats.videoWidth = Int(engine.sourceVideoWidth)
             stats.videoHeight = Int(engine.sourceVideoHeight)
@@ -777,7 +820,7 @@ final class AetherPlaybackEngine: @preconcurrency PlaybackEngine {
         stats.videoParamsPrimaries = format?.colorPrimaries
         stats.videoParamsGamma = format?.transfer
         if let track = engine.audioTracks.first(where: { $0.id == engine.activeAudioTrackIndex }) {
-            stats.audioCodec = Self.audioName(track, delivery: engine.audioDelivery)
+            stats.audioCodec = [PlaybackFormat.codec(track.codec), track.isAtmos ? "Atmos" : track.isDTSX ? "DTS:X" : nil].compactMap { $0 }.joined(separator: " ")
             if track.channels > 0 { stats.audioChannels = track.channels }
             if track.sampleRate > 0 { stats.audioSampleRate = track.sampleRate }
             if track.bitrate > 0 { stats.audioBitrate = Double(track.bitrate) }
@@ -792,37 +835,6 @@ final class AetherPlaybackEngine: @preconcurrency PlaybackEngine {
             stats.cacheSpeed = live.networkThroughputMbps.map { $0 * 1_000_000 / 8 }
             stats.avsync = live.avSyncGapMs.map { $0 / 1000 }
             stats.cacheUsed = live.cachedBytes.map(Int.init)
-        }
-    }
-
-    /// "Dolby Vision 8.1", and what it is shown as when that differs.
-    private static func rangeName(_ engine: AetherEngine) -> String {
-        func name(_ format: VideoFormat) -> String {
-            switch format {
-            case .sdr: return "SDR"
-            case .hdr10: return "HDR10"
-            case .hdr10Plus: return "HDR10+"
-            case .dolbyVision: return "Dolby Vision"
-            case .hlg: return "HLG"
-            }
-        }
-        var source = name(engine.sourceVideoFormat)
-        if engine.sourceVideoFormat == .dolbyVision, let profile = engine.sourceDVProfile {
-            source += " \(profile)"
-            if profile == 8, let layer = engine.sourceDVBLCompatID, layer > 0 { source += ".\(layer)" }
-        }
-        return engine.videoFormat == engine.sourceVideoFormat ? source : "\(source) → \(name(engine.videoFormat))"
-    }
-
-    private static func audioName(_ track: TrackInfo, delivery: AudioDelivery) -> String {
-        let codecs = ["eac3": "E-AC-3", "ac3": "AC-3", "truehd": "TrueHD", "dts": "DTS", "dca": "DTS"]
-        var name = codecs[track.codec] ?? track.codec.uppercased()
-        if track.isAtmos { name += " Atmos" } else if track.isDTSX { name = "DTS:X" }
-        switch delivery {
-        case .streamCopy: return name + " (passed through)"
-        case .bridged, .decoded: return name + " (decoded)"
-        case .droppedNoPipeline: return name + " (can't be played)"
-        default: return name
         }
     }
 

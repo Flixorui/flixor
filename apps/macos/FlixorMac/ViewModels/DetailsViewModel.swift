@@ -72,6 +72,13 @@ class DetailsViewModel: ObservableObject {
     // Versions / tracks
     @Published var versions: [VersionDetail] = []
     @Published var activeVersionId: String?
+    /// Every file of the title on the account's Plex servers, best first (PlexCopies): one entry
+    /// when one server has it as one file.
+    @Published var copies: [PlexCopy] = []
+    /// The copy picked on this visit ("Play From").
+    @Published var chosenCopyId: String?
+    var copiesTask: Task<Void, Never>?
+    var isLoadingPlexSeasons = false
     @Published var audioTracks: [Track] = []
     @Published var subtitleTracks: [Track] = []
     @Published var externalRatings: ExternalRatings?
@@ -372,6 +379,11 @@ class DetailsViewModel: ObservableObject {
             let subtitleCount: Int?
             let container: String?
 
+            static let unknown = TechnicalInfo(
+                resolution: nil, videoCodec: nil, videoProfile: nil, videoDisplayTitle: nil, audioCodec: nil,
+                audioChannels: nil, bitrate: nil, fileSizeMB: nil, durationMin: nil, subtitleCount: nil, container: nil
+            )
+
             /// Detects HDR format from video profile and displayTitle
             var hdrFormat: String? {
                 let profile = (videoProfile ?? "").lowercased()
@@ -408,6 +420,8 @@ class DetailsViewModel: ObservableObject {
         let technical: TechnicalInfo
         let audioTracks: [Track]
         let subtitleTracks: [Track]
+        /// The file and its server, when found through "Play From".
+        var copy: PlexCopy?
     }
 
     var activeVersionDetail: VersionDetail? {

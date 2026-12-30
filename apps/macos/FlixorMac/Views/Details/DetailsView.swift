@@ -20,8 +20,7 @@ struct DetailsView: View {
     // Version picker state
     @State private var showVersionPicker = false
     @State private var pendingPlayItem: MediaItem?
-    @State private var episodeVersions: [DetailsViewModel.VersionDetail] = []
-    @State private var isLoadingVersions = false
+    @State private var pickerVersions: [DetailsViewModel.VersionDetail] = []
     @State private var stremioAlertMessage: String?
     @State private var stremioAlertOffersSettings = false
     @State private var showStremioSettings = false
@@ -73,13 +72,10 @@ struct DetailsView: View {
     }
 
     private var resolvedPlexPlayableId: String? {
-        if let playableId = vm.playableId, playableId.hasPrefix("plex:") {
+        if let playableId = vm.playableId, PlexRef.isPlex(playableId) {
             return playableId
         }
-        if let ratingKey = vm.plexRatingKey {
-            return "plex:\(ratingKey)"
-        }
-        return nil
+        return vm.plexRatingKey.map { PlexRef.prefixed($0) }
     }
 
     private var hasResolvedPlexSource: Bool {
@@ -129,6 +125,7 @@ struct DetailsView: View {
                     vm: vm,
                     onPlay: floatingHeaderPlayAction,
                     playsFromPlex: hasResolvedPlexSource,
+                    playTitle: playTitle,
                     horizontalPadding: DetailsLayoutMetrics(width: max(windowMetrics.width, 640)).heroHorizontalPadding
                 )
                 .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
@@ -207,12 +204,15 @@ struct DetailsView: View {
         .onChange(of: vm.titleIdsGeneration) { _ in
             if vm.titleIdsReady { titleActions.configure(with: vm) }
         }
+        .onChange(of: vm.copies.map(\.id)) { _ in
+            titleActions.updateCopies(with: vm)
+        }
         .onChange(of: vm.seasons.map(\.id)) { _ in
             titleActions.updateSeasonOptions(with: vm)
         }
         .sheet(isPresented: $showVersionPicker) {
             VersionPickerSheet(
-                versions: episodeVersions.isEmpty ? vm.versions : episodeVersions,
+                versions: pickerVersions,
                 title: pendingPlayItem?.title ?? vm.title,
                 onSelect: { version in
                     playWithVersion(version)
@@ -220,7 +220,7 @@ struct DetailsView: View {
                 onCancel: {
                     showVersionPicker = false
                     pendingPlayItem = nil
-                    episodeVersions = []
+                    pickerVersions = []
                 }
             )
         }
@@ -257,20 +257,41 @@ struct DetailsView: View {
     /// The episode the hero Play button starts on a show or season page: On Deck,
     /// else one in progress, else the first one listed.
     private var heroPlayEpisode: DetailsViewModel.Episode? {
-        let plexEpisodes = vm.episodes.filter { $0.id.hasPrefix("plex:") }
-        if let onDeck = vm.onDeck, onDeck.id.hasPrefix("plex:") {
+        let plexEpisodes = vm.episodes.filter { PlexRef.isPlex($0.id) }
+        if let onDeck = vm.onDeck, PlexRef.isPlex(onDeck.id) {
             if let listed = plexEpisodes.first(where: { $0.id == onDeck.id }) { return listed }
             if !vm.isSeason { return onDeck }
         }
         return plexEpisodes.first { ($0.viewOffset ?? 0) > 0 } ?? plexEpisodes.first
     }
 
+    /// What Play does: resumes, starts the show's next episode, or there is nothing to play.
+    var playTitle: String {
+        guard hasResolvedPlexSource else { return canShowStremioAction ? String(localized: "Play") : String(localized: "Not in Your Library") }
+        if !vm.isEpisode, item.type != "episode", vm.mediaKind == "tv" {
+            guard let episode = heroPlayEpisode else { return String(localized: "Play") }
+            if (episode.viewOffset ?? 0) > 0 { return String(localized: "Resume Episode") }
+            return vm.onDeck == nil ? String(localized: "Play") : String(localized: "Play Next Episode")
+        }
+        return titleActions.isInProgress ? String(localized: "Resume") : String(localized: "Play")
+    }
+
+    /// Play: the best copy, or the one picked on this visit. Holding Option asks which.
     func playContent() {
+        playContent(asking: StreamAutoPlayController.isPickerModifierHeld)
+    }
+
+    /// "Play From…": every file of the title, on every server.
+    func chooseCopy() {
+        playContent(asking: true)
+    }
+
+    private func playContent(asking: Bool) {
         guard hasResolvedPlexSource, let playableId = resolvedPlexPlayableId else { return }
 
         // A show or season is not playable itself; start its next episode.
         if !vm.isEpisode, item.type != "episode", vm.mediaKind == "tv" {
-            if let episode = heroPlayEpisode { playEpisode(episode) }
+            if let episode = heroPlayEpisode { playEpisode(episode, asking: asking) }
             return
         }
 
@@ -326,46 +347,32 @@ struct DetailsView: View {
             viewedLeafCount: item.viewedLeafCount
         )
 
-        // For movies - use existing vm.versions
-        if vm.mediaKind == "movie" {
-            if vm.versions.count > 1 {
-                pendingPlayItem = playerItem
-                showVersionPicker = true
-            } else {
-                appendToCurrentTabPath(.plex(playerItem))
-            }
-        }
-        // For episodes/TV shows - fetch versions for the specific playable item
-        else if item.type == "episode" || vm.mediaKind == "tv" {
-            Task {
-                isLoadingVersions = true
-                let versions = await vm.fetchVersionsForItem(ratingKey: playableId)
-                isLoadingVersions = false
-
-                if versions.count > 1 {
-                    episodeVersions = versions
-                    pendingPlayItem = playerItem
-                    showVersionPicker = true
-                } else {
-                    appendToCurrentTabPath(.plex(playerItem))
-                }
-            }
-        } else {
+        guard vm.offersCopies, let copy = vm.preferredCopy else {
             appendToCurrentTabPath(.plex(playerItem))
+            return
+        }
+        if asking {
+            askVersion(vm.versionDetails(of: vm.copies), for: playerItem)
+        } else {
+            appendToCurrentTabPath(.plex(vm.playing(playerItem, from: copy, of: vm.copies)))
         }
     }
 
+    private func askVersion(_ versions: [DetailsViewModel.VersionDetail], for item: MediaItem) {
+        pickerVersions = versions
+        pendingPlayItem = item
+        showVersionPicker = true
+    }
+
     private func playWithVersion(_ version: DetailsViewModel.VersionDetail) {
-        guard var playerItem = pendingPlayItem else { return }
-        // Find the index of the selected version in the appropriate array
-        let versionsArray = episodeVersions.isEmpty ? vm.versions : episodeVersions
-        if let index = versionsArray.firstIndex(where: { $0.id == version.id }) {
-            playerItem.mediaIndex = index
-        }
+        guard let playerItem = pendingPlayItem, let copy = version.copy else { return }
+        let copies = pickerVersions.compactMap(\.copy)
         showVersionPicker = false
         pendingPlayItem = nil
-        episodeVersions = []
-        appendToCurrentTabPath(.plex(playerItem))
+        pickerVersions = []
+        // Play keeps to it for the rest of the visit.
+        if vm.copies.contains(where: { $0.id == copy.id }) { vm.chooseCopy(copy.id) }
+        appendToCurrentTabPath(.plex(vm.playing(playerItem, from: copy, of: copies)))
     }
 
     private func appendToCurrentTabPath(_ destination: PlayerDestination) {
@@ -383,7 +390,7 @@ struct DetailsView: View {
         // Navigate to the parent TV show for episodes
         guard item.type == "episode", let showKey = item.grandparentRatingKey else { return }
         let showItem = MediaItem(
-            id: "plex:\(showKey)",
+            id: PlexRef.prefixed(showKey),
             title: item.grandparentTitle ?? String(localized: "TV Show"),
             type: "show",
             thumb: item.grandparentThumb,
@@ -431,15 +438,22 @@ struct DetailsView: View {
     }
 
     func playEpisode(_ episode: DetailsViewModel.Episode) {
+        playEpisode(episode, asking: StreamAutoPlayController.isPickerModifierHeld)
+    }
+
+    func chooseEpisodeCopy(_ episode: DetailsViewModel.Episode) {
+        playEpisode(episode, asking: true)
+    }
+
+    private func playEpisode(_ episode: DetailsViewModel.Episode, asking: Bool) {
         // TMDB-sourced episodes have no Plex ratingKey; they can only play via Stremio.
-        guard episode.id.hasPrefix("plex:") else {
+        guard let ratingKey = PlexRef.scopedKey(of: episode.id) else {
             if canShowStremioAction {
                 openEpisodeStremioSources(episode)
             }
             return
         }
 
-        let ratingKey = String(episode.id.dropFirst(5))
         let playerItem = MediaItem(
             id: episode.id,
             title: episode.title,
@@ -454,7 +468,7 @@ struct DetailsView: View {
             grandparentTitle: vm.title.isEmpty ? nil : vm.title,
             grandparentThumb: nil,
             grandparentArt: nil,
-            grandparentRatingKey: vm.plexRatingKey,
+            grandparentRatingKey: vm.showRatingKey ?? vm.parentShowKey ?? vm.plexRatingKey,
             parentIndex: episode.seasonNumber,
             index: episode.episodeNumber,
             parentRatingKey: nil,
@@ -463,16 +477,14 @@ struct DetailsView: View {
             viewedLeafCount: nil
         )
 
-        // Fetch versions for this episode
+        guard asking else {
+            appendToCurrentTabPath(.plex(playerItem))
+            return
+        }
         Task {
-            isLoadingVersions = true
-            let versions = await vm.fetchVersionsForItem(ratingKey: ratingKey)
-            isLoadingVersions = false
-
+            let versions = await vm.findCopies(of: ratingKey)
             if versions.count > 1 {
-                episodeVersions = versions
-                pendingPlayItem = playerItem
-                showVersionPicker = true
+                askVersion(versions, for: playerItem)
             } else {
                 appendToCurrentTabPath(.plex(playerItem))
             }
@@ -496,7 +508,7 @@ struct DetailsView: View {
 
         if vm.isEpisode {
             let episode = DetailsViewModel.Episode(
-                id: item.id.replacingOccurrences(of: "plex:", with: ""),
+                id: PlexRef.scopedKey(item.id),
                 title: vm.episodeTitle ?? item.title,
                 overview: vm.overview,
                 image: vm.posterURL,

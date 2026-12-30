@@ -56,14 +56,23 @@ struct HomeRowSourcesSection: View {
                         iconColor: .purple,
                         title: "Collections",
                         subtitle: "Plex collections as rows",
-                        showDivider: profileSettings.showCollectionRows
+                        showDivider: true
                     ) {
                         Toggle("", isOn: $profileSettings.showCollectionRows).labelsHidden()
                     }
                     if profileSettings.showCollectionRows {
-                        SettingsNavigationRow(title: "Choose Collections…", showDivider: false) {
+                        SettingsNavigationRow(title: "Choose Collections…") {
                             showCollectionRowsSettings = true
                         }
+                    }
+                    SettingsRow(
+                        icon: "play.square.fill",
+                        iconColor: .green,
+                        title: "On Deck",
+                        subtitle: "Next episodes of shows you’re watching",
+                        showDivider: false
+                    ) {
+                        Toggle("", isOn: $profileSettings.showOnDeckRow).labelsHidden()
                     }
                 }
             }
@@ -131,6 +140,11 @@ struct HomeContinueWatchingSection: View {
                 .padding(.horizontal, DS.Space.s12)
                 .padding(.vertical, DS.Space.s10)
                 Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1).padding(.horizontal, DS.Space.s12)
+                if ContinueWatchingCardStyle(storageValue: profileSettings.continueWatchingLayout) == .landscape {
+                    SettingsRow(title: "Progress and Time Left", subtitle: "The bar along the bottom of Landscape cards") {
+                        Toggle("", isOn: $profileSettings.continueWatchingShowsProgress).labelsHidden()
+                    }
+                }
                 SettingsNavigationRow(
                     title: "Display & Caching…",
                     subtitle: "Layout and stream caching options",

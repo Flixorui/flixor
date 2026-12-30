@@ -38,13 +38,11 @@ final class AppLogger {
 
     /// Addon and stream addresses often carry an account key in their path or
     /// query, so only the host of any address is ever logged.
-    private static let address = try! NSRegularExpression(pattern: #"(https?://[^/\s"',\]\)]+)[^\s"',\]\)]*"#, options: [.caseInsensitive])
-
     private func redact(_ text: String) -> String {
         sensitiveLock.lock()
         let values = sensitiveValues
         sensitiveLock.unlock()
-        let hostsOnly = Self.address.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$1/…")
+        let hostsOnly = text.contains("//") || text.contains("\\/") ? StremioSourcesViewModel.withoutAddresses(text) : text
         return values.reduce(hostsOnly) { $0.replacingOccurrences(of: $1, with: "‹redacted›") }
     }
 

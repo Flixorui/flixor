@@ -35,7 +35,7 @@ enum CardActions {
     /// The existing direct play flow: Plex movies and episodes, never in
     /// Stremio-only mode (Stremio playback needs the details screen to pick a source).
     static func playDestination(for item: MediaItem) -> PlayerDestination? {
-        guard !isStremioOnlyMode, item.id.hasPrefix("plex:") else { return nil }
+        guard !isStremioOnlyMode, PlexRef.isPlex(item.id) else { return nil }
         let type = item.type.lowercased()
         guard type == "movie" || type == "episode" else { return nil }
         return .plex(item)
@@ -46,7 +46,7 @@ enum CardActions {
     /// Ids the watchlist may know this item by (Plex and TMDB forms).
     static func watchlistCandidateIds(for item: MediaItem, tmdbId: Int? = nil) -> [String] {
         var ids = [item.id]
-        if let key = plexRatingKey(of: item) { ids.append("plex:\(key)") }
+        if let key = plexRatingKey(of: item) { ids.append(PlexRef.prefixed(key)) }
         let isShow = item.type.lowercased() != "movie"
         let tmdb = tmdbId ?? WatchStateTarget(item: item)?.tmdbId
         if let tmdb { ids.append("tmdb:\(isShow ? "tv" : "movie"):\(tmdb)") }
@@ -70,7 +70,7 @@ enum CardActions {
 
         let canonicalId: String
         if let plexKey {
-            canonicalId = "plex:\(plexKey)"
+            canonicalId = PlexRef.prefixed(plexKey)
         } else if let tmdbId {
             canonicalId = "tmdb:\(isShow ? "tv" : "movie"):\(tmdbId)"
         } else {
@@ -150,9 +150,7 @@ enum CardActions {
     }
 
     static func plexRatingKey(of item: MediaItem) -> String? {
-        if item.id.hasPrefix("plex:") { return String(item.id.dropFirst(5)) }
-        if !item.id.isEmpty, item.id.allSatisfy(\.isNumber) { return item.id }
-        return nil
+        PlexPlaybackSource.scopedKey(of: item.id)
     }
 
     private static func addToPlexWatchlist(_ identifier: String?) async -> Bool {

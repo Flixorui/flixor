@@ -55,6 +55,8 @@ final class DetailsTitleActionsModel: ObservableObject {
 
     private let service = WatchStateService.shared
     private var episodeTotalHint: Int?
+    /// The same movie or episode on every server: watched where it was played last.
+    private var copyKeys: [String] = []
     private var refreshTask: Task<Void, Never>?
     private var ratingTask: Task<Void, Never>?
     private var cancellables = Set<AnyCancellable>()
@@ -91,6 +93,14 @@ final class DetailsTitleActionsModel: ObservableObject {
         guard built != nil else { return }
         scheduleRefresh()
         loadRating()
+    }
+
+    /// The title was found on more servers (or on none but its own).
+    func updateCopies(with vm: DetailsViewModel) {
+        let keys = vm.offersCopies ? Array(Set(vm.copies.map(\.key))) : []
+        guard Set(keys) != Set(copyKeys) else { return }
+        copyKeys = keys
+        if target != nil, !isWorking { scheduleRefresh() }
     }
 
     /// The seasons can arrive after `configure(with:)`; rebuilds the season menu.
@@ -149,8 +159,12 @@ final class DetailsTitleActionsModel: ObservableObject {
 
         // Plex copy: read the server's view counts (fresh, so changes made in the
         // player or elsewhere show up).
-        if let key = target.plexRatingKey, !isStremioOnlyMode, let plex = FlixorCore.shared.plexServer {
-            if let meta = try? await plex.getMetadata(ratingKey: key, bypassCache: true) {
+        if let key = target.plexRatingKey, !isStremioOnlyMode {
+            let metas = await concurrentMap(copyKeys.contains(key) ? copyKeys : [key], limit: 6) { key -> FlixorKit.PlexMediaItem? in
+                guard let source = try? await APIClient.shared.plexTarget(key) else { return nil }
+                return try? await source.service.getMetadata(ratingKey: source.key, bypassCache: true)
+            }.compactMap { $0 }
+            if let meta = metas.max(by: { ($0.lastViewedAt ?? 0) < ($1.lastViewedAt ?? 0) }) {
                 guard !Task.isCancelled, !isWorking else { return }
                 apply(plexMeta: meta, kind: kind)
                 return
@@ -318,7 +332,7 @@ final class DetailsTitleActionsModel: ObservableObject {
         } else if target.plexRatingKey == nil {
             target.plexRatingKey = vm.heroPlexRatingKey
         }
-        target.sourceItemId = target.plexRatingKey.map { "plex:\($0)" }
+        target.sourceItemId = target.plexRatingKey.map { PlexRef.prefixed($0) }
 
         let kind: TitleKind
         switch target.kind {

@@ -20,9 +20,15 @@ struct StremioSourcesView: View {
     /// Categories showing every row rather than the first few.
     @State private var expandedCategories: Set<StremioReleaseCategory> = []
     @State private var showHiddenTitles = false
+    /// The source that was chosen and is being prepared (subtitle addons get a few seconds).
+    @State private var startingID: String?
+    @State private var startTask: Task<Void, Never>?
 
     /// Rows per category before "Show all".
     private static let rowsPerCategory = 3
+    /// Narrower pages leave out the poster column: the rows need the width.
+    private static let posterColumnMinWidth: CGFloat = 1120
+    private static let cachedID = "cached"
 
     enum SourceSort: CaseIterable, Identifiable {
         case best, size, addonOrder
@@ -41,6 +47,63 @@ struct StremioSourcesView: View {
     }
 
     var body: some View {
+        GeometryReader { geo in
+            HStack(alignment: .top, spacing: 0) {
+                if geo.size.width >= Self.posterColumnMinWidth {
+                    posterColumn
+                        .padding(.leading, DS.Space.s28)
+                        .padding(.top, DS.Space.s28)
+                }
+                page
+            }
+        }
+        .background(Color.black)
+        .navigationTitle("Sources")
+        .task {
+            await viewModel.loadIfNeeded()
+        }
+        .onDisappear {
+            // Left while a source was starting: don't open the player over another page.
+            startTask?.cancel()
+            startingID = nil
+        }
+        .alert("Stremio", isPresented: Binding(get: { viewModel.alertMessage != nil }, set: { if !$0 { viewModel.alertMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(viewModel.alertMessage ?? "")
+        }
+    }
+
+    /// Poster, title and episode beside the list on wide pages.
+    private var posterColumn: some View {
+        let d = viewModel.destination
+        return VStack(alignment: .leading, spacing: DS.Space.s4) {
+            CachedAsyncImage(url: d.posterURL.flatMap(URL.init(string:)), maxPixelSize: 720) {
+                ZStack {
+                    theme.surface
+                    Image(systemName: "film").font(.flixorIcon(DS.Icon.xxl, weight: .light)).foregroundStyle(theme.textTertiary)
+                }
+            }
+            .frame(width: 220, height: 330)
+            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.r12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.r12, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+            .padding(.bottom, DS.Space.s12)
+            .accessibilityHidden(true)
+            Text(d.title)
+                .font(.flixor(.title3, weight: .bold))
+                .foregroundStyle(.white)
+                .lineLimit(3)
+            if let episodeLine {
+                Text(episodeLine)
+                    .font(.flixor(.callout))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .frame(width: 220, alignment: .leading)
+    }
+
+    private var page: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.Space.s24) {
                 heroSection
@@ -80,21 +143,12 @@ struct StremioSourcesView: View {
                     unsupportedSections
                 } else {
                     emptyStateView
+                    unsupportedSections
                 }
             }
             .padding(.horizontal, DS.Space.s28)
             .padding(.top, DS.Space.s28)
             .padding(.bottom, DS.Space.s48)
-        }
-        .background(Color.black)
-        .navigationTitle("Sources")
-        .task {
-            await viewModel.loadIfNeeded()
-        }
-        .alert("Stremio", isPresented: Binding(get: { viewModel.alertMessage != nil }, set: { if !$0 { viewModel.alertMessage = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(viewModel.alertMessage ?? "")
         }
     }
 
@@ -115,10 +169,17 @@ struct StremioSourcesView: View {
         var title = AttributedString(d.title)
         title.foregroundColor = .white
         title.font = .flixor(.body, weight: .semibold)
-        guard d.mediaType == .episode, let season = d.seasonNumber, let episode = d.episodeNumber else { return title }
-        var rest = AttributedString(" · S\(season) E\(episode)" + (d.episodeTitle.map { " · \($0)" } ?? ""))
+        guard let episodeLine else { return title }
+        var rest = AttributedString(" · \(episodeLine)")
         rest.foregroundColor = .secondary
         return title + rest
+    }
+
+    /// "S8 E4 · Weathering Heights"; nothing for a movie.
+    private var episodeLine: String? {
+        let d = viewModel.destination
+        guard d.mediaType == .episode, let season = d.seasonNumber, let episode = d.episodeNumber else { return nil }
+        return "S\(season) E\(episode)" + (d.episodeTitle.map { " · \($0)" } ?? "")
     }
 
     private func autoSelectNoticeBanner(_ notice: String) -> some View {
@@ -311,7 +372,7 @@ struct StremioSourcesView: View {
             }
             Spacer(minLength: DS.Space.s12)
             Button { play(entry.primary) } label: {
-                Label("Play", systemImage: "play.fill")
+                startLabel(String(localized: "Play"), id: Self.startID(entry.primary), systemImage: "play.fill")
             }
             .buttonStyle(SettingsPrimaryButtonStyle())
             .controlSize(.large)
@@ -342,9 +403,9 @@ struct StremioSourcesView: View {
                 }
             }
             if entries.isEmpty {
-                Text(allEntries.isEmpty
-                     ? String(localized: "No source is for this title.")
-                     : String(localized: "No sources at this quality."))
+                Text(!allEntries.isEmpty ? String(localized: "No sources at this quality.")
+                     : viewModel.hiddenStreams.isEmpty ? String(localized: "No source can play in Flixor.")
+                     : String(localized: "No source is for this title."))
                     .font(.flixor(.callout))
                     .foregroundStyle(.secondary)
                     .padding(.vertical, DS.Space.s12)
@@ -395,7 +456,8 @@ struct StremioSourcesView: View {
     private func rowsContainer(_ rows: [SourceEntry], moreCount: Int = 0, showAll: @escaping () -> Void = {}) -> some View {
         LazyVStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, entry in
-                StremioSourceRow(entry: entry, onPlay: play)
+                StremioSourceRow(entry: entry, isStarting: entry.streams.contains { Self.startID($0) == startingID },
+                                 isBusy: startingID != nil, onPlay: play)
                 if index < rows.count - 1 || moreCount > 0 {
                     Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1)
                 }
@@ -469,12 +531,39 @@ struct StremioSourcesView: View {
     }
 
     private func play(_ stream: StremioPlayableStream) {
-        Task {
+        start(Self.startID(stream)) {
             // Same subtitle-addon wait as automatic Play; the player asks again once playback starts.
             let deadline = Date().addingTimeInterval(TimeInterval(UserDefaults.standard.stremioAutoPickTimeLimit))
-            if let destination = await viewModel.select(stream: stream, subtitleDeadline: deadline) {
-                appendToCurrentTabPath(destination)
+            return await viewModel.select(stream: stream, subtitleDeadline: deadline)
+        }
+    }
+
+    private static func startID(_ stream: StremioPlayableStream) -> String { stream.id + "|" + (stream.addonInstallationId ?? "") }
+
+    /// Prepares one source and opens the player; further clicks wait for it.
+    private func start(_ id: String, _ prepare: @escaping @MainActor () async -> PlayerDestination?) {
+        guard startingID == nil else { return }
+        startingID = id
+        startTask = Task { @MainActor in
+            let destination = await prepare()
+            guard !Task.isCancelled else { return }
+            startingID = nil
+            if let destination { appendToCurrentTabPath(destination) }
+        }
+    }
+
+    /// A start button's label, or "Starting…" while its source is prepared.
+    @ViewBuilder
+    private func startLabel(_ title: String, id: String, systemImage: String? = nil) -> some View {
+        if startingID == id {
+            HStack(spacing: DS.Space.s6) {
+                ProgressView().controlSize(.small).environment(\.colorScheme, .light)
+                Text("Starting…")
             }
+        } else if let systemImage {
+            Label(title, systemImage: systemImage)
+        } else {
+            Text(title)
         }
     }
 
@@ -491,7 +580,7 @@ struct StremioSourcesView: View {
                                 .foregroundStyle(.white.opacity(0.9))
                             VStack(spacing: DS.Space.s12) {
                                 ForEach(group.streams) { stream in
-                                    StremioStreamRow(stream: stream, addonName: group.addonName) {}
+                                    StremioStreamRow(stream: stream, addonName: group.addonName)
                                 }
                             }
                         }
@@ -528,12 +617,8 @@ struct StremioSourcesView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Resume") {
-                    Task {
-                        if let destination = await viewModel.resumeCachedPlayback() {
-                            appendToCurrentTabPath(destination)
-                        }
-                    }
+                Button { start(Self.cachedID) { await viewModel.resumeCachedPlayback() } } label: {
+                    startLabel(String(localized: "Resume"), id: Self.cachedID)
                 }
                 .buttonStyle(SettingsPrimaryButtonStyle())
             }
@@ -586,6 +671,10 @@ struct StremioSourcesView: View {
 /// Badges on the left, provider and file name beside them, Play on hover.
 private struct StremioSourceRow: View {
     let entry: StremioSourcesView.SourceEntry
+    /// Chosen and being prepared.
+    var isStarting = false
+    /// Any source is being prepared.
+    var isBusy = false
     let onPlay: (StremioPlayableStream) -> Void
     @State private var hovering = false
 
@@ -629,16 +718,22 @@ private struct StremioSourceRow: View {
                 .fixedSize()
                 .help("The same file on \(entry.streams.count) servers. Click the row to use the first.")
             }
-            Image(systemName: "play.fill")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(.black)
-                .frame(width: 28, height: 28)
-                .background(Circle().fill(Color.white))
-                .opacity(hovering ? 1 : 0)
+            if isStarting {
+                Text("Starting…").font(.flixor(.caption, weight: .semibold)).foregroundStyle(.secondary)
+                ProgressView().controlSize(.small).frame(width: 28, height: 28)
+            } else {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.black)
+                    .frame(width: 28, height: 28)
+                    .background(Circle().fill(Color.white))
+                    .opacity(hovering && !isBusy ? 1 : 0)
+            }
         }
         .padding(.horizontal, DS.Space.s14)
         .padding(.vertical, DS.Space.s10)
-        .background(hovering ? Color.white.opacity(0.05) : Color.clear)
+        .background(isStarting || (hovering && !isBusy) ? Color.white.opacity(0.05) : Color.clear)
+        .opacity(isBusy && !isStarting ? 0.5 : 1)
         .contentShape(Rectangle())
         .onTapGesture { onPlay(entry.primary) }
         .onHover { hovering = $0 }

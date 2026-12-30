@@ -5,6 +5,7 @@
 //  Handles Plex + Trakt watchlist aggregation for the My List screen.
 //
 
+import FlixorKit
 import Foundation
 import SwiftUI
 
@@ -505,7 +506,7 @@ final class MyListViewModel: ObservableObject {
                 itemId = tmdbGuid
                 print("✅ [MyList] Using backend-enriched TMDB ID for \(title): \(tmdbGuid)")
             } else if let ratingKey = meta.ratingKey {
-                itemId = "plex:\(ratingKey)"
+                itemId = PlexRef.prefixed(ratingKey)
                 print("⚠️ [MyList] No TMDB ID from backend for \(title), using Plex rating key")
             } else {
                 itemId = UUID().uuidString

@@ -137,8 +137,8 @@ struct PlayerControlsView: View {
                     }
 
                     // Skip back
-                    Button(action: { viewModel.skip(seconds: -10) }) {
-                        Replay10Icon()
+                    Button(action: { viewModel.skip(seconds: -TimeInterval(skipSeconds)) }) {
+                        SkipIcon(seconds: -skipSeconds)
                             .frame(width: 32, height: 32)
                             .foregroundStyle(.white)
                     }
@@ -149,10 +149,12 @@ struct PlayerControlsView: View {
                             isSkipBackHovered = hovering
                         }
                     }
+                    .help("Back \(skipSeconds) seconds")
+                    .accessibilityLabel("Back \(skipSeconds) seconds")
 
                     // Skip forward
-                    Button(action: { viewModel.skip(seconds: 10) }) {
-                        Forward10Icon()
+                    Button(action: { viewModel.skip(seconds: TimeInterval(skipSeconds)) }) {
+                        SkipIcon(seconds: skipSeconds)
                             .frame(width: 32, height: 32)
                             .foregroundStyle(.white)
                     }
@@ -163,6 +165,8 @@ struct PlayerControlsView: View {
                             isSkipForwardHovered = hovering
                         }
                     }
+                    .help("Forward \(skipSeconds) seconds")
+                    .accessibilityLabel("Forward \(skipSeconds) seconds")
 
                     // Volume control
                     HStack(spacing: 0) {
@@ -249,7 +253,7 @@ struct PlayerControlsView: View {
                         }
                     }
 
-                    // Audio & Subtitles button (MPV only)
+                    // Audio & Subtitles button
                     if viewModel.playbackEngine != nil {
                         Button(action: {
                             togglePanel(showAudioSubtitles) { showAudioSubtitles = true }
@@ -288,7 +292,7 @@ struct PlayerControlsView: View {
                     // Quality, sources, chapters, aspect ratio and stats
                     settingsButton
 
-                    // Picture-in-Picture button (custom MPV PiP window)
+                    // Picture-in-Picture button (the app's own window)
                     if mpvPiPViewController != nil {
                         Button(action: {
                             onToggleMPVPiP()
@@ -443,6 +447,9 @@ struct PlayerControlsView: View {
         }
     }
 
+    /// Settings > Player > Small Seek, as the arrow keys.
+    private var skipSeconds: Int { max(1, UserDefaults.standard.seekTimeSmall) }
+
     private func closeAllPanels() {
         showEpisodesList = false
         showPlaybackSpeed = false
@@ -494,7 +501,7 @@ struct PlayerControlsView: View {
     }
 
     private var settingsButton: some View {
-        Button(action: showSettingsMenu) {
+        Button(action: { viewModel.refreshNowPlaying { showSettingsMenu() } }) {
             Image(systemName: "gearshape")
                 .font(.system(size: 22, weight: .regular))
                 .frame(width: 32, height: 32)
@@ -524,11 +531,12 @@ struct PlayerControlsView: View {
         closeAllPanels()
         let menu = NSMenu()
         menu.autoenablesItems = false
+        addNowPlaying(to: menu)
 
         if !viewModel.availableQualities.isEmpty {
             let qualityMenu = NSMenu()
             for quality in viewModel.availableQualities {
-                let detail = quality == .original ? String(localized: "Direct Play") : String(localized: "Transcoded")
+                let detail = quality == viewModel.selectedQuality ? viewModel.plexDelivery?.label ?? "" : quality == .original ? String(localized: "Original file") : String(localized: "Transcoded")
                 let item = MenuActionItem(title: "\(quality.rawValue)  ·  \(detail)") { viewModel.changeQuality(quality) }
                 item.state = quality == viewModel.selectedQuality ? .on : .off
                 qualityMenu.addItem(item)
@@ -536,6 +544,20 @@ struct PlayerControlsView: View {
             let item = NSMenuItem(title: String(localized: "Quality: \(viewModel.selectedQuality.rawValue)"), action: nil, keyEquivalent: "")
             item.image = NSImage(systemSymbolName: "sparkles.tv", accessibilityDescription: nil)
             item.submenu = qualityMenu
+            menu.addItem(item)
+        }
+
+        if let engine = viewModel.playbackEngine, !engine.dolbyVisionOptions.isEmpty {
+            let choices = NSMenu()
+            for option in engine.dolbyVisionOptions {
+                let item = MenuActionItem(title: option.title) { viewModel.chooseDolbyVision(option.choice) }
+                item.toolTip = option.detail
+                item.state = option.choice == engine.dolbyVisionChoice ? .on : .off
+                choices.addItem(item)
+            }
+            let item = NSMenuItem(title: String(localized: "Dolby Vision for This File"), action: nil, keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: "sun.max", accessibilityDescription: nil)
+            item.submenu = choices
             menu.addItem(item)
         }
 
@@ -566,6 +588,30 @@ struct PlayerControlsView: View {
         }
 
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + DS.Space.s6), in: view)
+    }
+
+    /// What is playing, at the top of the menu.
+    private func addNowPlaying(to menu: NSMenu) {
+        let lines = viewModel.statsModel.nowPlaying.lines
+        guard !lines.isEmpty else { return }
+        menu.addItem(.sectionHeader(title: String(localized: "Now Playing")))
+        let size = NSFont.smallSystemFontSize
+        let values = NSMutableParagraphStyle()
+        values.tabStops = [NSTextTab(textAlignment: .left, location: 84)]
+        for line in lines {
+            let text = NSMutableAttributedString(string: line.label + "\t", attributes: [.foregroundColor: NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: size)])
+            // Release names are long; the menu should not be.
+            let value = line.value.count > 72 ? "\(line.value.prefix(44))…\(line.value.suffix(26))" : line.value
+            text.append(NSAttributedString(string: value, attributes: [.foregroundColor: NSColor.labelColor, .font: NSFont.systemFont(ofSize: size, weight: .medium)]))
+            text.addAttribute(.paragraphStyle, value: values, range: NSRange(location: 0, length: text.length))
+            let item = NSMenuItem()
+            item.attributedTitle = text
+            item.isEnabled = false
+            item.toolTip = line.value
+            item.setAccessibilityLabel("\(line.label): \(line.value)")
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
     }
 
     private func togglePanel(_ isOpen: Bool, open: () -> Void) {
@@ -650,6 +696,11 @@ private struct PlayerSeekBar: View {
                     Rectangle()
                         .fill(Color.white.opacity(0.3))
                         .frame(height: 4)
+
+                    // Read ahead
+                    Rectangle()
+                        .fill(Color.white.opacity(0.35))
+                        .frame(width: geometry.size.width * bufferedFraction, height: 4)
 
                     // How far X-Ray has analysed
                     if let xray {
@@ -743,6 +794,11 @@ private struct PlayerSeekBar: View {
     private var currentProgress: Double {
         guard duration > 0 else { return 0 }
         return displayedTime / duration
+    }
+
+    private var bufferedFraction: CGFloat {
+        guard duration > 0, let buffered = clock.buffered, buffered > clock.time else { return 0 }
+        return CGFloat(min(1, buffered / duration))
     }
 
     private func formatTime(_ seconds: TimeInterval) -> String {

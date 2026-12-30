@@ -72,16 +72,6 @@ enum SectionLoadState: Equatable {
 
 @MainActor
 class HomeViewModel: ObservableObject {
-    // MARK: - Settings (Profile-Scoped)
-    private var enabledLibraryKeys: Set<String> {
-        Set(UserDefaults.standard.enabledLibraryKeys)
-    }
-
-    private func isLibraryEnabled(_ key: String) -> Bool {
-        // Empty means all libraries are enabled
-        return enabledLibraryKeys.isEmpty || enabledLibraryKeys.contains(key)
-    }
-
     // MARK: - Global State
     @Published var isLoading = false  // Initial full-page loading
     @Published var error: String?
@@ -91,7 +81,6 @@ class HomeViewModel: ObservableObject {
     @Published var onDeckState: SectionLoadState = .idle
     @Published var recentlyAddedState: SectionLoadState = .idle
     @Published var recentlyAddedPerLibraryState: SectionLoadState = .idle
-    @Published var librariesState: SectionLoadState = .idle
     @Published var extraSectionsState: SectionLoadState = .idle
     @Published var collectionSectionsState: SectionLoadState = .idle
     /// Terminal state for the hero. Without this the view can't tell "still loading"
@@ -143,7 +132,6 @@ class HomeViewModel: ObservableObject {
     @Published var onDeckItems: [MediaItem] = []
     @Published var recentlyAddedItems: [MediaItem] = [] // Global recently added (legacy, kept for billboard fallback)
     @Published var recentlyAddedSections: [LibrarySection] = [] // Per-library recently added rows
-    @Published var librarySections: [LibrarySection] = []
     /// TMDB/Trakt/Watchlist/Genres/Stremio catalogs, with failed rows in place.
     @Published var extraSlots: [HomeRowSlot] = []
     /// Loaded discovery / catalog rows (failures left out).
@@ -187,6 +175,13 @@ class HomeViewModel: ObservableObject {
     private var billboardTimer: Timer?
     private var loadTask: Task<Void, Never>?
 
+    // MARK: - Plex servers (see HomeViewModel+PlexServers)
+    /// The request of each row still waiting for slower servers.
+    var serverRequests: [String: Task<Void, Never>] = [:]
+    var serverWatch: Task<Void, Never>?
+    /// The keys of a title's copies on several servers, by each of the keys.
+    var copyGroups: [String: Set<String>] = [:]
+
     /// Bumped per extra-rows load so an older load can't publish over a newer one.
     private var extraLoadGeneration = 0
     /// Rows of each extra row group from the last load, shown while a reload of that group runs.
@@ -229,7 +224,6 @@ class HomeViewModel: ObservableObject {
         onDeckState = .loading
         recentlyAddedState = .loading
         recentlyAddedPerLibraryState = .loading
-        librariesState = .loading
         extraSectionsState = .loading
         collectionSectionsState = .loading
 
@@ -239,9 +233,12 @@ class HomeViewModel: ObservableObject {
             return
         }
 
+        // Servers that connect while this load runs (the others, a moment after launch) start a new one.
+        watchServers()
+
         // Continue Watching, On Deck, Recently Added, per-library rows,
-        // libraries, extra rows, collections.
-        pendingGroupCount = 7
+        // extra rows, collections.
+        pendingGroupCount = 6
 
         // Fire-and-forget each section; update UI as each finishes
         Task { @MainActor in
@@ -252,58 +249,18 @@ class HomeViewModel: ObservableObject {
         }
 
         Task { @MainActor in
-            do {
-                let data = try await self.fetchOnDeck()
-                self.onDeckItems = data
-                self.onDeckState = data.isEmpty ? .empty : .loaded
-                self.offerDefaultHero(data, rank: .onDeck)
-                print("✅ [Home] On Deck loaded: \(data.count) items")
-            } catch {
-                print("⚠️ [Home] On Deck failed: \(error)")
-                self.onDeckState = .error(error.localizedDescription)
-            }
+            await self.loadOnDeck()
             self.finishGroup()
         }
 
         Task { @MainActor in
-            do {
-                let data = try await self.fetchRecentlyAdded()
-                self.recentlyAddedItems = data
-                self.recentlyAddedState = data.isEmpty ? .empty : .loaded
-                self.offerDefaultHero(data, rank: .recentlyAdded)
-                print("✅ [Home] Recently Added loaded: \(data.count) items")
-            } catch {
-                print("⚠️ [Home] Recently Added failed: \(error)")
-                self.recentlyAddedState = .error(error.localizedDescription)
-            }
+            await self.loadRecentlyAdded()
             self.finishGroup()
         }
 
         // Per-library Recently Added rows
         Task { @MainActor in
-            do {
-                let sections = try await self.fetchRecentlyAddedPerLibrary()
-                self.recentlyAddedSections = sections
-                self.recentlyAddedPerLibraryState = sections.isEmpty ? .empty : .loaded
-                self.registerRecentlyAddedRows()
-                print("✅ [Home] Recently Added per library loaded: \(sections.count) sections")
-            } catch {
-                print("⚠️ [Home] Recently Added per library failed: \(error)")
-                self.recentlyAddedPerLibraryState = .error(error.localizedDescription)
-            }
-            self.finishGroup()
-        }
-
-        Task { @MainActor in
-            do {
-                let libs = try await self.fetchLibrarySections()
-                self.librarySections = libs
-                self.librariesState = libs.isEmpty ? .empty : .loaded
-                print("✅ [Home] Libraries loaded: \(libs.count) sections")
-            } catch {
-                print("⚠️ [Home] Libraries failed: \(error)")
-                self.librariesState = .error(error.localizedDescription)
-            }
+            await self.loadRecentlyAddedSections()
             self.finishGroup()
         }
 
@@ -336,10 +293,8 @@ class HomeViewModel: ObservableObject {
         onDeckState = .empty
         recentlyAddedState = .empty
         recentlyAddedPerLibraryState = .empty
-        librariesState = .empty
         collectionSectionsState = .empty
         recentlyAddedSections = []
-        librarySections = []
         collectionSections = []
         onDeckItems = []
         recentlyAddedItems = []
@@ -366,7 +321,7 @@ class HomeViewModel: ObservableObject {
     func loadLocalContinueWatching(showLocalFirst: Bool = false) async {
         let entries = await LocalLibraryStore.shared.watchHistory()
         let items = entries.compactMap(makeMediaItem(from:))
-            .filter { !continueWatchingPendingRemovalIds.contains($0.id) }
+            .filter { !isLeavingContinueWatching($0) }
         var activity: [String: Date] = [:]
         for entry in entries {
             guard let id = entry.mediaItemId else { continue }
@@ -445,7 +400,7 @@ class HomeViewModel: ObservableObject {
     /// Shows the Plex or local items and folds in Trakt per the Source setting.
     /// - Parameter showPrimaryFirst: Show the local items while Trakt loads (first
     ///   load). Refreshes leave the row alone until the merged list is ready.
-    private func publishContinueWatching(
+    func publishContinueWatching(
         primary: [MediaItem],
         activity: [String: Date] = [:],
         showPrimaryFirst: Bool
@@ -483,7 +438,7 @@ class HomeViewModel: ObservableObject {
     }
 
     private func applyContinueWatching(_ items: [MediaItem]) {
-        let visible = items.filter { !continueWatchingPendingRemovalIds.contains($0.id) }
+        let visible = items.filter { !isLeavingContinueWatching($0) }
         let isUnchanged = visible.map { [TraktContinueWatchingService.rowKey(for: $0), String($0.viewOffset ?? -1)] }
             == continueWatchingItems.map { [TraktContinueWatchingService.rowKey(for: $0), String($0.viewOffset ?? -1)] }
         if !isUnchanged { continueWatchingItems = visible }
@@ -500,17 +455,6 @@ class HomeViewModel: ObservableObject {
     }
 
     // MARK: - Group Bookkeeping
-
-    private func loadPlexContinueWatching() async {
-        do {
-            let data = try await fetchContinueWatching()
-            publishContinueWatching(primary: data, showPrimaryFirst: true)
-            print("✅ [Home] Continue Watching loaded: \(data.count) items")
-        } catch {
-            print("⚠️ [Home] Continue Watching failed: \(error)")
-            continueWatchingState = .error(error.localizedDescription)
-        }
-    }
 
     /// One row group of the current load finished.
     private func finishGroup() {
@@ -533,7 +477,7 @@ class HomeViewModel: ObservableObject {
         HomeRowsStore.shared.register(descriptors, group: group)
     }
 
-    private func registerContinueWatchingRow() {
+    func registerContinueWatchingRow() {
         registerRows([
             HomeRowDescriptor(
                 id: homeContinueWatchingRowId,
@@ -553,10 +497,17 @@ class HomeViewModel: ObservableObject {
                 kind: .aiPicks,
                 group: .continueWatching
             )
-        ], group: .continueWatching)
+        ] + (isStremioOnly || !UserDefaults.standard.showOnDeckRow ? [] : [
+            HomeRowDescriptor(
+                id: homeOnDeckRowId,
+                defaultTitle: String(localized: "On Deck"),
+                kind: .recentlyAdded,
+                group: .continueWatching
+            )
+        ]), group: .continueWatching)
     }
 
-    private func registerRecentlyAddedRows() {
+    func registerRecentlyAddedRows() {
         registerRows(recentlyAddedSections.map {
             HomeRowDescriptor(id: $0.id, defaultTitle: $0.title, kind: .recentlyAdded, group: .recentlyAdded)
         }, group: .recentlyAdded)
@@ -570,7 +521,7 @@ class HomeViewModel: ObservableObject {
     /// The default hero prefers Continue Watching, then On Deck, then Recently
     /// Added. They load side by side, so a better source that arrives later
     /// replaces a weaker one; the same source never replaces itself.
-    private func offerDefaultHero(_ items: [MediaItem], rank: DefaultHeroRank) {
+    func offerDefaultHero(_ items: [MediaItem], rank: DefaultHeroRank) {
         guard !items.isEmpty, preferredHeroSettled else { return }
         if billboardItems.isEmpty {
             setHero(items, rank: rank)
@@ -817,17 +768,8 @@ class HomeViewModel: ObservableObject {
     func refreshRecentlyAddedSections() async {
         print("🔄 [Home] Refreshing Recently Added sections...")
         recentlyAddedPerLibraryState = .loading
-        do {
-            // Bypass cache to get fresh data after setting change
-            let sections = try await fetchRecentlyAddedPerLibrary(bypassCache: true)
-            recentlyAddedSections = sections
-            recentlyAddedPerLibraryState = sections.isEmpty ? .empty : .loaded
-            registerRecentlyAddedRows()
-            print("✅ [Home] Recently Added sections refreshed: \(sections.count) sections")
-        } catch {
-            print("⚠️ [Home] Recently Added refresh failed: \(error)")
-            recentlyAddedPerLibraryState = .error(error.localizedDescription)
-        }
+        // Past the cache, for fresh data after a setting change.
+        await loadRecentlyAddedSections(refreshing: true)
     }
 
     // MARK: - Additional Sections
@@ -967,12 +909,7 @@ class HomeViewModel: ObservableObject {
         case .stremioCatalogs:
             return await fetchStremioCatalogSections()
         case .plexGenres:
-            do {
-                return try await fetchGenreSections().map { HomeRowSlot.section($0) }
-            } catch {
-                print("⚠️ [Home] Genre sections failed: \(error)")
-                return []
-            }
+            return await fetchGenreSections().map { HomeRowSlot.section($0) }
         case .trakt:
             return await fetchTraktSections()
         case .tmdbList(let spec):
@@ -1025,71 +962,28 @@ class HomeViewModel: ObservableObject {
 
     // MARK: - Collection Rows
 
-    private func loadCollectionRows() async {
-        // Check if collections are enabled in settings
-        guard UserDefaults.standard.showCollectionRows else {
-            await MainActor.run {
-                self.collectionSections = []
-                self.collectionSectionsState = .empty
-                self.registerRows([], group: .collections)
-                self.resolvePreferredHero()
-            }
+    func publishCollections(_ sections: [LibrarySection]) {
+        collectionSections = sections
+        collectionSectionsState = sections.isEmpty ? .empty : .loaded
+        registerRows(sections.map {
+            HomeRowDescriptor(id: $0.id, defaultTitle: $0.title, kind: .collection, group: .collections)
+        }, group: .collections)
+        resolvePreferredHero()
+    }
+
+    /// The genre rows again, after a Plex server joined or left. The other extra rows stay.
+    func reloadPlexGenreRows() async {
+        guard extraSectionsState != .idle else { return }
+        guard !extraSectionsState.isLoading else {
+            // Replaces the running load, which may already have asked for the genres.
+            await loadAdditionalRows()
             return
         }
-
-        guard let plexServer = FlixorCore.shared.plexServer else {
-            await MainActor.run {
-                self.collectionSections = []
-                self.collectionSectionsState = .empty
-                self.registerRows([], group: .collections)
-                self.resolvePreferredHero()
-            }
-            return
-        }
-
-        do {
-            let collections = try await plexServer.getAllCollections()
-
-            // Get hidden collection keys from settings
-            let hiddenKeys = Set(UserDefaults.standard.hiddenCollectionKeys)
-
-            // Sort by childCount descending and filter out hidden collections
-            let sortedCollections = collections
-                .filter { !hiddenKeys.contains($0.ratingKey) }
-                .sorted { ($0.childCount ?? 0) > ($1.childCount ?? 0) }
-
-            // Fetch 10 collections but only show 5 (in case some are hidden)
-            let limitedCollections = Array(sortedCollections.prefix(10))
-
-            let sections: [LibrarySection] = await boundedMap(Array(limitedCollections.prefix(5))) { collection -> LibrarySection? in
-                // A failed collection is left out; the others still show.
-                guard let items = try? await plexServer.getCollectionItems(ratingKey: collection.ratingKey, size: 15),
-                      !items.isEmpty else { return nil }
-                return LibrarySection(
-                    id: "collection-\(collection.ratingKey)",
-                    title: collection.title ?? String(localized: "Untitled Collection"),
-                    items: items.map { self.toMediaItem($0) },
-                    totalCount: collection.childCount ?? items.count,
-                    libraryKey: nil,
-                    browseContext: .plexCollection(ratingKey: collection.ratingKey, title: collection.title ?? String(localized: "Collection")),
-                    isCollection: true
-                )
-            }.compactMap { $0 }
-
-            await MainActor.run {
-                self.collectionSections = sections
-                self.collectionSectionsState = sections.isEmpty ? .empty : .loaded
-                self.registerRows(sections.map {
-                    HomeRowDescriptor(id: $0.id, defaultTitle: $0.title, kind: .collection, group: .collections)
-                }, group: .collections)
-                self.resolvePreferredHero()
-            }
-        } catch {
-            await MainActor.run {
-                self.collectionSections = []
-                self.collectionSectionsState = .error(error.localizedDescription)
-            }
-        }
+        let generation = extraLoadGeneration
+        let slots = await loadExtraRowGroup(.plexGenres)
+        guard generation == extraLoadGeneration else { return }
+        extraGroupSlots["plex-genres"] = slots
+        setExtraSlots(plexExtraRowGroups().flatMap { extraGroupSlots[$0.key] ?? [] })
     }
 
     // MARK: - Helpers
@@ -1126,9 +1020,9 @@ class HomeViewModel: ObservableObject {
 
     private func normalizeForHero(_ items: [MediaItem]) -> [MediaItem] {
         return items.map { m in
-            if m.id.hasPrefix("plex:") || m.id.hasPrefix("tmdb:") { return m }
+            guard let key = PlexPlaybackSource.scopedKey(of: m.id), !PlexRef.isPlex(m.id) else { return m }
             return MediaItem(
-                id: "plex:\(m.id)",
+                id: PlexRef.prefixed(key),
                 title: m.title,
                 type: m.type,
                 thumb: m.thumb,
@@ -1154,7 +1048,7 @@ class HomeViewModel: ObservableObject {
 
     // MARK: - Convert PlexMediaItem to MediaItem
 
-    private func toMediaItem(_ plex: FlixorKit.PlexMediaItem) -> MediaItem {
+    nonisolated func toMediaItem(_ plex: FlixorKit.PlexMediaItem) -> MediaItem {
         return MediaItem(
             id: plex.ratingKey ?? plex.key ?? "",
             title: plex.title ?? String(localized: "Unknown"),
@@ -1444,13 +1338,13 @@ class HomeViewModel: ObservableObject {
                             itemId = fullTmdbId
                             print("✅ [Home Watchlist] Plex item \(m.title ?? "Unknown") resolved TMDB ID via metadata: \(itemId)")
                         } else if let ratingKey = m.ratingKey {
-                            itemId = "plex:\(ratingKey)"
+                            itemId = PlexRef.prefixed(ratingKey)
                             print("⚠️ [Home Watchlist] Plex item \(m.title ?? "Unknown") using Plex rating key")
                         } else {
                             return nil
                         }
                     } else if let ratingKey = m.ratingKey {
-                        itemId = "plex:\(ratingKey)"
+                        itemId = PlexRef.prefixed(ratingKey)
                         print("⚠️ [Home Watchlist] Plex item \(m.title ?? "Unknown") using Plex rating key (no key)")
                     } else {
                         return nil
@@ -1571,59 +1465,6 @@ class HomeViewModel: ObservableObject {
             }
         }
         return nil
-    }
-
-    // MARK: - Plex Genre Sections
-
-    private func fetchGenreSections() async throws -> [LibrarySection] {
-        guard let plexServer = FlixorCore.shared.plexServer else { return [] }
-
-        let genreRows: [(label: String, type: String, genre: String)] = [
-            (String(localized: "TV Shows - Children"), "show", "Children"),
-            (String(localized: "Movie - Music"), "movie", "Music"),
-            (String(localized: "Movies - Documentary"), "movie", "Documentary"),
-            (String(localized: "Movies - History"), "movie", "History"),
-            (String(localized: "TV Shows - Reality"), "show", "Reality"),
-            (String(localized: "Movies - Drama"), "movie", "Drama"),
-            (String(localized: "TV Shows - Suspense"), "show", "Suspense"),
-            (String(localized: "Movies - Animation"), "movie", "Animation"),
-        ]
-
-        print("📦 [Home] Fetching libraries for genre rows...")
-        let libraries = try await plexServer.getLibraries()
-
-        // Only use libraries that are enabled in settings
-        let enabledLibs = libraries.filter { isLibraryEnabled($0.key) }
-        let movieLib = enabledLibs.first { $0.type == "movie" }
-        let showLib = enabledLibs.first { $0.type == "show" }
-
-        var rows: [(label: String, genre: String, libKey: String)] = []
-        for spec in genreRows {
-            let lib = (spec.type == "movie") ? movieLib : showLib
-            guard let libKey = lib?.key else { continue }
-            rows.append((label: spec.label, genre: spec.genre, libKey: libKey))
-        }
-        let out: [LibrarySection?] = await boundedMap(rows) { spec -> LibrarySection? in
-            let libKey = spec.libKey
-            do {
-                // Fetch items with genre filter
-                let plexItems = try await plexServer.getLibraryItems(key: libKey, limit: 20, genre: spec.genre)
-                let items = plexItems.map { self.toMediaItem($0) }
-                guard !items.isEmpty else { return nil }
-                return LibrarySection(
-                    id: "genre-\(spec.genre.lowercased())",
-                    title: spec.label,
-                    items: Array(items.prefix(12)),
-                    totalCount: items.count,
-                    libraryKey: libKey,
-                    browseContext: .plexDirectory(path: "/library/sections/\(libKey)/all?genre=\(spec.genre)", title: spec.label)
-                )
-            } catch {
-                print("⚠️ [Home] Genre fetch failed for \(spec.label): \(error)")
-                return nil
-            }
-        }
-        return out.compactMap { $0 }
     }
 
     // MARK: - Trakt Sections
@@ -1810,30 +1651,7 @@ class HomeViewModel: ObservableObject {
 
     // MARK: - Fetch Methods
 
-    private func fetchOnDeck() async throws -> [MediaItem] {
-        guard let plexServer = FlixorCore.shared.plexServer else { return [] }
-        print("📦 [Home] Fetching on deck items...")
-        let items = try await plexServer.getOnDeck()
-        print("✅ [Home] Received \(items.count) on deck items")
-        return items.map { toMediaItem($0) }
-    }
-
-    private func fetchContinueWatching(bypassCache: Bool = false) async throws -> [MediaItem] {
-        guard let plexServer = FlixorCore.shared.plexServer else { return [] }
-        print("📦 [Home] Fetching continue watching items\(bypassCache ? " (bypass cache)" : "")...")
-        let result = try await plexServer.getContinueWatching(bypassCache: bypassCache)
-        print("✅ [Home] Received \(result.items.count) continue watching items (deduplicated)")
-
-        // Store which items have multiple editions
-        self.continueWatchingVersions = result.itemsWithMultipleVersions
-
-        // Enrich with TMDB backdrop URLs before returning
-        let baseItems = result.items.map { toMediaItem($0) }
-        let enriched = await enrichWithTMDBBackdrops(baseItems)
-        return enriched.filter { !continueWatchingPendingRemovalIds.contains($0.id) }
-    }
-
-    private func enrichWithTMDBBackdrops(_ items: [MediaItem]) async -> [MediaItem] {
+    func enrichWithTMDBBackdrops(_ items: [MediaItem]) async -> [MediaItem] {
         print("🎨 [Home] Enriching \(items.count) items with TMDB backdrops...")
 
         return await withTaskGroup(of: (Int, MediaItem).self) { group in
@@ -1885,21 +1703,10 @@ class HomeViewModel: ObservableObject {
     }
 
     private func resolveTMDBBackdropForItem(_ item: MediaItem) async throws -> String? {
-        guard let plexServer = FlixorCore.shared.plexServer else { return nil }
-
         print("🔍 [Home] Resolving TMDB backdrop for: \(item.title) (id: \(item.id), type: \(item.type))")
 
-        // Handle plain numeric IDs (assume they're Plex rating keys)
-        let normalizedId: String
-        if item.id.hasPrefix("plex:") || item.id.hasPrefix("tmdb:") {
-            normalizedId = item.id
-        } else {
-            // Plain numeric ID - treat as Plex rating key
-            normalizedId = "plex:\(item.id)"
-        }
-
-        if normalizedId.hasPrefix("tmdb:") {
-            let parts = normalizedId.split(separator: ":")
+        if item.id.hasPrefix("tmdb:") {
+            let parts = item.id.split(separator: ":")
             if parts.count == 3 {
                 let media = (parts[1] == "movie") ? "movie" : "tv"
                 let id = String(parts[2])
@@ -1909,16 +1716,15 @@ class HomeViewModel: ObservableObject {
             }
         }
 
-        if normalizedId.hasPrefix("plex:") {
-            let rk = String(normalizedId.dropFirst(5))
-
+        if let key = PlexPlaybackSource.scopedKey(of: item.id) {
             do {
-                let fullItem = try await plexServer.getMetadata(ratingKey: rk)
+                let target = try APIClient.shared.plexTarget(key)
+                let fullItem = try await target.service.getMetadata(ratingKey: target.key)
 
                 // For TV episodes, fetch the parent series metadata instead
                 if fullItem.type == "episode", let grandparentRatingKey = fullItem.grandparentRatingKey {
                     print("📺 [Home] Episode detected, fetching parent series metadata for \(item.title)")
-                    let seriesItem = try await plexServer.getMetadata(ratingKey: grandparentRatingKey)
+                    let seriesItem = try await target.service.getMetadata(ratingKey: grandparentRatingKey)
 
                     // Extract TMDB ID from series Guid array
                     for guidId in seriesItem.guids {
@@ -1980,73 +1786,13 @@ class HomeViewModel: ObservableObject {
         return FlixorCore.shared.tmdb.getBackdropUrl(path: path, size: "w780")
     }
 
-    private func fetchRecentlyAdded() async throws -> [MediaItem] {
-        guard let plexServer = FlixorCore.shared.plexServer else { return [] }
-        print("📦 [Home] Fetching recently added items...")
-        let items = try await plexServer.getRecentlyAdded()
-        print("✅ [Home] Received \(items.count) recently added items")
-        return items.map { toMediaItem($0) }
-    }
-
-    /// Fetch "Recently Added in {LibraryName}" for each enabled library
-    /// - Parameter bypassCache: If true, skip cache and fetch fresh data (useful for polling)
-    private func fetchRecentlyAddedPerLibrary(bypassCache: Bool = false) async throws -> [LibrarySection] {
-        guard let plexServer = FlixorCore.shared.plexServer else { return [] }
-
-        // Check if episode grouping is enabled
-        let shouldGroupEpisodes = UserDefaults.standard.groupRecentlyAddedEpisodes
-
-        print("📦 [Home] Fetching recently added per library (grouping: \(shouldGroupEpisodes))\(bypassCache ? " (bypass cache)" : "")...")
-        let libraries = try await plexServer.getLibraries()
-
-        // Filter libraries based on enabled settings
-        let filteredLibraries = libraries.filter { isLibraryEnabled($0.key) }
-
-        let sections: [LibrarySection?] = await boundedMap(filteredLibraries) { library -> LibrarySection? in
-            do {
-                // Fetch recently added for this specific library
-                let allItems = try await plexServer.getRecentlyAdded(libraryKey: library.key, bypassCache: bypassCache)
-                // Fetch more items if grouping is enabled to account for consolidation
-                let fetchLimit = shouldGroupEpisodes ? 30 : 20
-                let rawItems = Array(allItems.prefix(fetchLimit))
-                guard !rawItems.isEmpty else { return nil }
-
-                let finalItems: [MediaItem]
-                if shouldGroupEpisodes {
-                    // Group TV episodes by series, keep movies/shows as-is
-                    let processedItems = self.groupEpisodesBySeries(rawItems.map { self.toMediaItem($0) })
-                    finalItems = Array(processedItems.prefix(20))
-                    print("✅ [Home] Recently Added in \(library.title): \(rawItems.count) raw → \(finalItems.count) grouped items")
-                } else {
-                    // Show individual items without grouping
-                    finalItems = Array(rawItems.prefix(20).map { self.toMediaItem($0) })
-                    print("✅ [Home] Recently Added in \(library.title): \(finalItems.count) items (ungrouped)")
-                }
-
-                return LibrarySection(
-                    id: "recently-added-\(library.key)",
-                    title: String(localized: "Recently Added in \(library.title)"),
-                    items: finalItems,
-                    totalCount: finalItems.count,
-                    libraryKey: library.key,
-                    browseContext: .plexDirectory(
-                        path: "/library/sections/\(library.key)/recentlyAdded",
-                        title: String(localized: "Recently Added in \(library.title)")
-                    )
-                )
-            } catch {
-                print("⚠️ [Home] Failed to load recently added for \(library.title): \(error)")
-                // Continue with other libraries
-                return nil
-            }
-        }
-
-        return sections.compactMap { $0 }
-    }
-
     /// Group TV episodes by their parent series, preserving order of first appearance
     /// Non-episode items (movies, shows) are kept as-is
-    private func groupEpisodesBySeries(_ items: [MediaItem]) -> [MediaItem] {
+    /// - Parameter acrossServers: the series has another key on each server, so its name groups it.
+    func groupEpisodesBySeries(_ items: [MediaItem], acrossServers: Bool = false) -> [MediaItem] {
+        func groupKey(_ item: MediaItem, _ seriesKey: String) -> String {
+            acrossServers ? item.grandparentTitle?.lowercased() ?? seriesKey : seriesKey
+        }
         var result: [MediaItem] = []
         var seenSeriesKeys = Set<String>()
         var seriesEpisodeCounts: [String: Int] = [:]
@@ -2054,7 +1800,7 @@ class HomeViewModel: ObservableObject {
         // First pass: count episodes per series
         for item in items {
             if item.type == "episode", let seriesKey = item.grandparentRatingKey {
-                seriesEpisodeCounts[seriesKey, default: 0] += 1
+                seriesEpisodeCounts[groupKey(item, seriesKey), default: 0] += 1
             }
         }
 
@@ -2062,12 +1808,13 @@ class HomeViewModel: ObservableObject {
         for item in items {
             if item.type == "episode", let seriesKey = item.grandparentRatingKey {
                 // Skip if we've already added this series
-                if seenSeriesKeys.contains(seriesKey) {
+                let group = groupKey(item, seriesKey)
+                if seenSeriesKeys.contains(group) {
                     continue
                 }
-                seenSeriesKeys.insert(seriesKey)
+                seenSeriesKeys.insert(group)
 
-                let episodeCount = seriesEpisodeCounts[seriesKey] ?? 1
+                let episodeCount = seriesEpisodeCounts[group] ?? 1
 
                 // Create a series representative item
                 var seriesItem = MediaItem(
@@ -2147,35 +1894,14 @@ class HomeViewModel: ObservableObject {
                 await self.loadLocalContinueWatching()
                 return
             }
-            do {
-                let data = try await self.fetchContinueWatching(bypassCache: true)
-                // Merges Trakt too; the row only changes if the result differs.
-                self.publishContinueWatching(primary: data, showPrimaryFirst: false)
-            } catch {
-                print("⚠️ [Home] Poll Continue Watching failed: \(error)")
-            }
+            await self.loadPlexContinueWatching(refreshing: true)
         }
 
         guard !isStremioOnly else { return }
 
         // Poll Recently Added per library (bypass cache to get fresh data)
         Task { @MainActor in
-            do {
-                let sections = try await self.fetchRecentlyAddedPerLibrary(bypassCache: true)
-                // Only update if data changed
-                let existingIds = Set(self.recentlyAddedSections.flatMap { $0.items.map { $0.id } })
-                let newIds = Set(sections.flatMap { $0.items.map { $0.id } })
-                if existingIds != newIds || sections.count != self.recentlyAddedSections.count {
-                    self.recentlyAddedSections = sections
-                    self.recentlyAddedPerLibraryState = sections.isEmpty ? .empty : .loaded
-                    self.registerRecentlyAddedRows()
-                    print("✅ [Home] Recently Added per library updated: \(sections.count) sections")
-                } else {
-                    print("ℹ️ [Home] Recently Added per library unchanged")
-                }
-            } catch {
-                print("⚠️ [Home] Poll Recently Added per library failed: \(error)")
-            }
+            await self.loadRecentlyAddedSections(refreshing: true)
         }
     }
 
@@ -2184,6 +1910,10 @@ class HomeViewModel: ObservableObject {
     /// The app became active / inactive (or its windows hidden / shown).
     func setAppActive(_ active: Bool) {
         isAppActive = active
+        // Back from sleep or another network: don't wait for the pool's next try.
+        if active, FlixorCore.shared.plexPool.servers.contains(where: { $0.isEnabled && $0.state == .offline }) {
+            FlixorCore.shared.plexPool.refresh()
+        }
         visibilityChanged()
     }
 
@@ -2248,42 +1978,6 @@ class HomeViewModel: ObservableObject {
         Task { await self.loadLocalContinueWatching() }
     }
 
-    private func fetchLibrarySections() async throws -> [LibrarySection] {
-        guard let plexServer = FlixorCore.shared.plexServer else { return [] }
-
-        print("📦 [Home] Fetching libraries...")
-        let libraries = try await plexServer.getLibraries()
-        print("✅ [Home] Received \(libraries.count) libraries")
-
-        // Filter libraries based on enabled settings
-        let filteredLibraries = libraries.filter { isLibraryEnabled($0.key) }
-        print("📋 [Home] Enabled libraries: \(filteredLibraries.count) of \(libraries.count)")
-
-        // Fetch items for each enabled library (limit to first 20)
-        let sections: [LibrarySection?] = await boundedMap(filteredLibraries) { library -> LibrarySection? in
-            do {
-                print("📦 [Home] Fetching items for library: \(library.title)")
-                let items = try await plexServer.getLibraryItems(key: library.key, limit: 20)
-                guard !items.isEmpty else { return nil }
-                print("✅ [Home] Received \(items.count) items for \(library.title)")
-                return LibrarySection(
-                    id: library.key,
-                    title: library.title,
-                    items: items.map { self.toMediaItem($0) },
-                    totalCount: items.count,
-                    libraryKey: library.key,
-                    browseContext: .plexLibrary(key: library.key, title: library.title)
-                )
-            } catch {
-                print("⚠️ [Home] Failed to load library \(library.title): \(error)")
-                // Continue with other libraries
-                return nil
-            }
-        }
-
-        return sections.compactMap { $0 }
-    }
-
     // MARK: - Billboard Rotation
 
     private var heroAutoRotate: Bool {
@@ -2334,7 +2028,7 @@ class HomeViewModel: ObservableObject {
     /// Fetch UltraBlur colors for the current hero/billboard item
     func fetchHeroColors(for index: Int) async {
         guard index >= 0 && index < billboardItems.count else { return }
-        // Only the billboard layout tints the page; the carousel fades into a flat color.
+        // Colors are only fetched while the page shows them.
         guard heroColorsAreShown else { return }
         let item = billboardItems[index]
 
@@ -2360,8 +2054,8 @@ class HomeViewModel: ObservableObject {
             return
         }
 
-        // Fetch from Plex server
-        guard let plexServer = FlixorCore.shared.plexServer else { return }
+        // Artwork of another server is a full address on it; that server works out its colors.
+        guard let plexServer = FlixorCore.shared.plexPool.service(forAddress: backdropUrl) ?? FlixorCore.shared.plexServer else { return }
 
         do {
             if let colors = try await plexServer.getUltraBlurColors(imageUrl: backdropUrl) {
@@ -2379,7 +2073,7 @@ class HomeViewModel: ObservableObject {
 
     /// Whether the page background shows the hero colors (see HomeView.homeBackground).
     private var heroColorsAreShown: Bool {
-        UserDefaults.standard.heroLayout != "carousel"
+        UserDefaults.standard.ambientBackground
     }
 
     /// Manually trigger color update (e.g., when user changes billboard)
@@ -2516,11 +2210,11 @@ class HomeViewModel: ObservableObject {
             await loadLocalContinueWatching()
             return
         }
-        do {
-            let data = try await fetchContinueWatching(bypassCache: true)
-            publishContinueWatching(primary: data, showPrimaryFirst: false)
-        } catch {
-            print("⚠️ [Home] Continue Watching refresh failed: \(error)")
+        await loadPlexContinueWatching(refreshing: true)
+        // The other servers are told in the background; the row can't come back from one of them.
+        if FlixorCore.shared.plexPool.active.count > 1, refreshTrakt {
+            await FlixorCore.shared.plexWatchSync.settle()
+            await loadPlexContinueWatching(refreshing: true)
         }
     }
 

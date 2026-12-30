@@ -166,6 +166,12 @@ extension HomeViewModel {
             rows.append(HomeDisplayRow(id: homeMoodPicksRowId, title: title, content: .moodPicks))
         }
 
+        // On Deck (Plex): the next episodes of shows being watched
+        if settings.showOnDeckRow, !isStremioOnlyMode, !onDeckItems.isEmpty {
+            let items = Array(onDeckItems.prefix(12))
+            add(LibrarySection(id: homeOnDeckRowId, title: String(localized: "On Deck"), items: items, totalCount: items.count, libraryKey: nil))
+        }
+
         // Recently Added per library (Plex)
         switch recentlyAddedPerLibraryState {
         case .idle, .loading:

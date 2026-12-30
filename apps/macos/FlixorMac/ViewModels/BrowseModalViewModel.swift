@@ -324,8 +324,8 @@ class BrowseModalViewModel: ObservableObject {
     }
 
     private func fetchPlexCollection(ratingKey: String) async throws -> [MediaItem] {
-        guard let plexServer = FlixorCore.shared.plexServer else { return [] }
-        let items = try await plexServer.getCollectionItems(ratingKey: ratingKey, size: nil)
+        // The collection of that name on each server that has one (PlexMergedCollection.keys).
+        let items = try await api.plexCollectionItems(keys: ratingKey.split(separator: ",").map(String.init))
         return items.map { plex in
             MediaItem(
                 id: plex.ratingKey ?? plex.key ?? "",

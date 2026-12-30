@@ -2,7 +2,9 @@
 //  PlexServersView.swift
 //  FlixorMac
 //
-//  Displays backend-managed Plex servers with active-state controls.
+//  Settings > Plex: the account and its servers. Flixor shows what is on every
+//  server that is switched on; here is which ones, in which order, and which copy
+//  plays when several have the same title.
 //
 
 import SwiftUI
@@ -11,11 +13,11 @@ import FlixorKit
 struct PlexServersView: View {
     @EnvironmentObject private var flixorCore: FlixorCore
     @ObservedObject private var appMode = AppModeStore.shared
+    @ObservedObject private var pool = FlixorCore.shared.plexPool
     @StateObject private var authViewModel = PlexAuthViewModel()
+    @AppStorage(PlexCopyPreference.defaultsKey) private var copyPreference = PlexCopyPreference.bestQuality.rawValue
+    @AppStorage(PlexServerPool.syncKey) private var syncsWatchState = true
 
-    @State private var servers: [PlexServer] = []
-    @State private var isLoading = false
-    @State private var errorMessage: String?
     @State private var statusMessage: String?
     @State private var isPerformingAction = false
     @State private var selectedServer: PlexServer?
@@ -25,8 +27,15 @@ struct PlexServersView: View {
     @State private var plexEmail: String?
     @State private var plexThumb: String?
 
-    private var activeServer: PlexServer? {
-        servers.first { $0.isActive == true }
+    private var connectedServers: [PlexServerStatus] { pool.servers.filter(\.isActive) }
+
+    /// The connection sheet's own model of the home server.
+    private var homeServer: PlexServer? {
+        flixorCore.currentServer.map {
+            PlexServer(id: $0.id, name: $0.name, host: flixorCore.currentConnection?.uri, port: nil, protocolName: nil,
+                       preferredUri: nil, publicAddress: nil, localAddresses: nil, machineIdentifier: $0.id,
+                       isActive: true, owned: $0.owned, presence: $0.presence)
+        }
     }
 
     private var isAuthenticated: Bool {
@@ -41,6 +50,7 @@ struct PlexServersView: View {
             // Servers Section
             if isAuthenticated {
                 serversSection
+                if pool.servers.count > 1 { sameTitleSection }
             }
 
             // Switching to Stremio-only keeps every setting; signing out resets them.
@@ -53,10 +63,7 @@ struct PlexServersView: View {
             }
         }
         .onAppear {
-            Task {
-                await loadServers(force: false)
-                await loadPlexUser()
-            }
+            Task { await loadPlexUser() }
         }
         .onReceive(authViewModel.$authToken) { token in
             // PIN authorized from Settings - pick a server next.
@@ -70,19 +77,13 @@ struct PlexServersView: View {
                 appMode.select(.plex)
                 Task {
                     SessionManager.shared.updateFromFlixorCore()
-                    await loadServers(force: true)
                     await loadPlexUser()
                 }
             }
             .frame(minWidth: 900, minHeight: 700)
         }
-        .sheet(item: $selectedServer, onDismiss: {
-            Task { await loadServers(force: true) }
-        }) { server in
-            let binding = Binding(get: { selectedServer != nil }, set: { if !$0 { selectedServer = nil } })
-            ServerConnectionView(server: server, isPresented: binding) {
-                Task { await loadServers(force: true) }
-            }
+        .sheet(item: $selectedServer) { server in
+            ServerConnectionView(server: server, isPresented: Binding(get: { selectedServer != nil }, set: { if !$0 { selectedServer = nil } }))
         }
         .alert(appMode.isStremioOnly ? "Disconnect Plex" : "Sign Out", isPresented: $showLogoutConfirmation) {
             Button("Cancel", role: .cancel) { }
@@ -134,8 +135,9 @@ struct PlexServersView: View {
                                 Text(email)
                                     .font(.flixor(.caption))
                                     .foregroundStyle(.secondary)
-                            } else if let server = activeServer {
-                                Text("Connected to \(server.name)")
+                            } else if let server = connectedServers.first {
+                                Text(connectedServers.count == 1 ? "Connected to \(server.name)"
+                                     : "Connected to \(connectedServers.count) of \(pool.servers.count) servers")
                                     .font(.flixor(.caption))
                                     .foregroundStyle(.secondary)
                             }
@@ -223,114 +225,87 @@ struct PlexServersView: View {
             HStack {
                 SettingsSectionHeader(title: "Servers")
                 Spacer()
-                Button(action: { Task { await loadServers(force: true) } }) {
+                Button(action: { pool.refresh() }) {
                     Label("Refresh", systemImage: "arrow.clockwise")
                         .font(.system(size: 11.5, weight: .medium))
                 }
                 .buttonStyle(.link)
-                .disabled(isLoading || isPerformingAction)
+                .help("Looks for your servers again and reconnects the ones that are offline")
+                .disabled(isPerformingAction)
                 .padding(.bottom, -DS.Space.s8)
             }
 
-            if isLoading {
-                SettingsGroupCard {
-                    HStack(spacing: DS.Space.s12) {
-                        ProgressView()
-                            .scaleEffect(0.7)
-                        Text("Loading servers...")
-                            .font(.flixor(.callout))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                    }
-                    .padding(DS.Space.s16)
-                }
-            } else if let errorMessage {
-                messageRow(text: errorMessage, style: .error)
-            } else if servers.isEmpty {
+            if pool.servers.isEmpty {
                 messageRow(text: String(localized: "No servers found. Use Refresh to try again."), style: .info)
             } else {
                 serverList
+                if pool.servers.count > 1 {
+                    SettingsFootnote("Flixor shows what is on every server that is switched on. A slow server fills in after the others.")
+                }
             }
-
         }
     }
 
     // MARK: - Server List
 
-    @ViewBuilder
     private var serverList: some View {
         SettingsGroupCard {
-            ForEach(Array(servers.enumerated()), id: \.element.id) { index, server in
+            ForEach(Array(pool.servers.enumerated()), id: \.element.id) { index, server in
                 VStack(spacing: 0) {
                     HStack(spacing: DS.Space.s12) {
-                        // Server icon
                         ZStack {
                             RoundedRectangle(cornerRadius: DS.Radius.r6, style: .continuous)
-                                .fill(server.isActive == true ? Color.blue.gradient : Color.gray.opacity(0.3).gradient)
+                                .fill(server.isActive ? Color.blue.gradient : Color.gray.opacity(0.3).gradient)
                                 .frame(width: 28, height: 28)
                             Image(systemName: "server.rack")
                                 .font(.flixorIcon(DS.Icon.sm, weight: .medium))
-                                .foregroundStyle(server.isActive == true ? .white : .secondary)
+                                .foregroundStyle(server.isActive ? .white : .secondary)
                         }
 
                         VStack(alignment: .leading, spacing: DS.Space.s2) {
-                            HStack(spacing: DS.Space.s6) {
-                                Text(server.name)
-                                    .font(.flixor(.callout, weight: .medium))
-
-                                if server.isActive == true {
-                                    Text("Active")
-                                        .font(.flixor(.nano, weight: .semibold))
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, DS.Space.s2)
-                                        .background(Color.blue.opacity(0.2))
-                                        .foregroundStyle(.blue)
-                                        .clipShape(RoundedRectangle(cornerRadius: 3))
-                                }
-
-                                if server.owned == true {
-                                    Text("Owned")
-                                        .font(.flixor(.nano, weight: .semibold))
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, DS.Space.s2)
-                                        .background(Color.green.opacity(0.2))
-                                        .foregroundStyle(.green)
-                                        .clipShape(RoundedRectangle(cornerRadius: 3))
-                                }
-                            }
-
-                            Text(server.baseURLDisplay)
+                            Text(server.name)
+                                .font(.flixor(.callout, weight: .medium))
+                            Text(server.localizedStatus)
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(server.needsAttention ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
                                 .lineLimit(1)
-                                .truncationMode(.middle)
-                                .help(server.baseURLDisplay)
+                                .help(server.address ?? "")
                         }
 
                         Spacer()
 
                         HStack(spacing: DS.Space.s8) {
-                            if server.isActive != true {
-                                Button("Connect") {
-                                    Task { await setActiveServer(server) }
+                            if server.isHome, let homeServer {
+                                Button(action: { selectedServer = homeServer }) {
+                                    Image(systemName: "ellipsis.circle")
+                                        .font(.flixorIcon(DS.Icon.md))
                                 }
-                                .buttonStyle(.settingsSecondary)
+                                .buttonStyle(.plain)
+                                .foregroundStyle(.secondary)
+                                .help("Choose how Flixor reaches this server")
+                                .accessibilityLabel("Connections for \(server.name)")
                                 .disabled(isPerformingAction)
                             }
-
-                            Button(action: { selectedServer = server }) {
-                                Image(systemName: "ellipsis.circle")
-                                    .font(.flixorIcon(DS.Icon.md))
+                            if pool.servers.count > 1 {
+                                HStack(spacing: DS.Space.s4) {
+                                    moveButton(server, by: -1, systemImage: "chevron.up", label: "Move \(server.name) up")
+                                        .disabled(index == 0)
+                                    moveButton(server, by: 1, systemImage: "chevron.down", label: "Move \(server.name) down")
+                                        .disabled(index == pool.servers.count - 1)
+                                }
                             }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(.secondary)
-                            .disabled(isPerformingAction)
+                            Toggle("", isOn: Binding(
+                                get: { server.isEnabled },
+                                set: { pool.setEnabled($0, serverId: server.id) }
+                            ))
+                            .labelsHidden()
+                            .accessibilityLabel("Use \(server.name)")
                         }
                     }
                     .padding(.horizontal, DS.Space.s12)
                     .padding(.vertical, DS.Space.s10)
 
-                    if index < servers.count - 1 {
+                    if index < pool.servers.count - 1 {
                         Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
                             .padding(.leading, 52).padding(.trailing, DS.Space.s12)
                     }
@@ -339,15 +314,60 @@ struct PlexServersView: View {
         }
     }
 
-    private func badge(text: String, tint: Color) -> some View {
-        Text(text)
-            .font(.caption2)
-            .padding(.horizontal, DS.Space.s6)
-            .padding(.vertical, DS.Space.s2)
-            .background(tint.opacity(0.2))
-            .foregroundStyle(tint)
-            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.r4, style: .continuous))
+    private func moveButton(_ server: PlexServerStatus, by offset: Int, systemImage: String, label: LocalizedStringKey) -> some View {
+        Button {
+            var ids = pool.servers.map(\.id)
+            guard let from = ids.firstIndex(of: server.id), ids.indices.contains(from + offset) else { return }
+            ids.swapAt(from, from + offset)
+            withAnimation(DS.Motion.standard) { pool.setOrder(ids) }
+        } label: {
+            Image(systemName: systemImage).font(.flixorIcon(DS.Icon.xs, weight: .semibold)).frame(width: 22, height: 22)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(label)
     }
+
+    // MARK: - The Same Title on Several Servers
+
+    private var sameTitleSection: some View {
+        let isBestQuality = copyPreference != PlexCopyPreference.serverOrder.rawValue
+        return VStack(alignment: .leading, spacing: DS.Space.s16) {
+            SettingsSectionHeader(title: "The Same Title on Several Servers")
+            SettingsGroupCard {
+                SettingsRow(
+                    title: "Preferred Copy",
+                    subtitle: isBestQuality ? "The best picture plays; a relayed server comes last" : "The first server in your order that has the title plays"
+                ) {
+                    Picker("", selection: $copyPreference) {
+                        Text("Best Quality").tag(PlexCopyPreference.bestQuality.rawValue)
+                        Text("Server Order").tag(PlexCopyPreference.serverOrder.rawValue)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                if pool.hasCustomOrder {
+                    SettingsRow(
+                        title: "Server Order",
+                        subtitle: isBestQuality ? "Decides between copies of the same quality" : "Decides which copy plays"
+                    ) {
+                        Button("Reset Order") { withAnimation(DS.Motion.standard) { pool.resetOrder() } }
+                            .buttonStyle(.settingsSecondary)
+                    }
+                }
+                SettingsRow(
+                    title: "Sync Watch State Across Servers",
+                    subtitle: "Watched, unwatched and where you stopped are copied to every server that has the title",
+                    showDivider: false
+                ) {
+                    Toggle("", isOn: $syncsWatchState).labelsHidden()
+                }
+            }
+            SettingsFootnote("Move servers up or down in the list above to set their order.")
+        }
+    }
+
+    // MARK: - Messages
 
     private enum MessageStyle { case error, success, info }
 
@@ -382,44 +402,6 @@ struct PlexServersView: View {
     // MARK: - Actions
 
     @MainActor
-    private func loadServers(force: Bool) async {
-        if isLoading { return }
-        if !force && !servers.isEmpty { return }
-
-        isLoading = true
-        errorMessage = nil
-        statusMessage = nil
-
-        do {
-            let fetched = try await APIClient.shared.getPlexServers()
-            servers = fetched.sorted { ($0.name.lowercased()) < ($1.name.lowercased()) }
-        } catch {
-            errorMessage = String(localized: "Failed to load servers. Please try again.")
-            print("❌ [Settings] Failed to load Plex servers: \(error)")
-        }
-
-        isLoading = false
-    }
-
-    @MainActor
-    private func setActiveServer(_ server: PlexServer) async {
-        guard !isPerformingAction else { return }
-        isPerformingAction = true
-        statusMessage = String(localized: "Updating active server…")
-
-        do {
-            _ = try await APIClient.shared.setCurrentPlexServer(serverId: server.id)
-            statusMessage = String(localized: "Active server updated to \(server.name).")
-            await loadServers(force: true)
-        } catch {
-            errorMessage = String(localized: "Unable to set active server.")
-            print("❌ [Settings] Failed to set active server: \(error)")
-        }
-
-        isPerformingAction = false
-    }
-
-    @MainActor
     private func signOut() async {
         isPerformingAction = true
         statusMessage = appMode.isStremioOnly ? String(localized: "Disconnecting...") : String(localized: "Signing out...")
@@ -430,12 +412,10 @@ struct PlexServersView: View {
         } else {
             await SessionManager.shared.logout()
         }
-        servers = []
         plexUsername = nil
         plexEmail = nil
         plexThumb = nil
         statusMessage = nil
-        errorMessage = nil
 
         isPerformingAction = false
     }
@@ -446,12 +426,10 @@ struct PlexServersView: View {
         statusMessage = String(localized: "Switching to Stremio only...")
 
         await SessionManager.shared.disconnectPlex()
-        servers = []
         plexUsername = nil
         plexEmail = nil
         plexThumb = nil
         statusMessage = nil
-        errorMessage = nil
 
         isPerformingAction = false
     }
@@ -468,5 +446,30 @@ struct PlexServersView: View {
         } catch {
             print("⚠️ [Settings] Failed to load Plex user: \(error)")
         }
+    }
+}
+
+private extension PlexServerStatus {
+    var needsAttention: Bool { isEnabled && (state == .offline || state == .needsSignIn) }
+
+    /// Whose server it is, how it is reached and how fast it answers.
+    var localizedStatus: String {
+        var parts = [owned ? String(localized: "Your server") : String(localized: "Shared with you")]
+        switch state {
+        case .off: parts.append(String(localized: "Off"))
+        case .connecting: parts.append(String(localized: "Connecting…"))
+        case .offline: parts.append(String(localized: "Offline, trying again"))
+        case .needsSignIn: parts.append(String(localized: "Access refused, sign in to Plex again"))
+        case .ready:
+            switch route {
+            case .local?: parts.append(String(localized: "Local network"))
+            case .remote?: parts.append(String(localized: "Remote"))
+            case .relay?: parts.append(String(localized: "Plex relay"))
+            case nil: break
+            }
+            if let responseTime { parts.append(String(format: "%.0f ms", responseTime * 1000)) }
+            if isSlow { parts.append(String(localized: "Slow")) }
+        }
+        return parts.joined(separator: " · ")
     }
 }

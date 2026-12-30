@@ -13,7 +13,7 @@ struct CollectionRowsSettingsView: View {
     @ObservedObject private var profileSettings = ProfileSettings.shared
     @ObservedObject private var userCollections = UserCollectionsStore.shared
 
-    @State private var collections: [PlexCollection] = []
+    @State private var collections: [PlexMergedCollection] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
 
@@ -73,18 +73,18 @@ struct CollectionRowsSettingsView: View {
                     VStack(spacing: DS.Space.s16) {
                         SettingsGroupCard {
                             ForEach(Array(collections.enumerated()), id: \.element.id) { index, collection in
-                                let isVisible = !profileSettings.hiddenCollectionKeys.contains(collection.ratingKey)
+                                let isVisible = Set(profileSettings.hiddenCollectionKeys).isDisjoint(with: collection.keys)
                                 SettingsRow(
                                     icon: "sparkles",
                                     iconColor: .purple,
-                                    title: .verbatim(collection.title ?? String(localized: "Untitled Collection")),
-                                    subtitle: collection.childCount != nil ? "\(collection.childCount!) items" : "Collection",
+                                    title: .verbatim(collection.title),
+                                    subtitle: "\(collection.childCount) items",
                                     showDivider: index < collections.count - 1
                                 ) {
                                     Toggle("", isOn: Binding(
                                         get: { isVisible },
                                         set: { newValue in
-                                            toggleCollection(collection.ratingKey, visible: newValue)
+                                            toggleCollection(collection.keys, visible: newValue)
                                         }
                                     ))
                                     .labelsHidden()
@@ -137,21 +137,18 @@ struct CollectionRowsSettingsView: View {
     }
 
     private func loadCollections() async {
-        guard let plexServer = FlixorCore.shared.plexServer else {
+        guard FlixorCore.shared.plexServer != nil else {
             errorMessage = String(localized: "Plex server not connected")
             isLoading = false
             return
         }
 
         do {
-            let allCollections = try await plexServer.getAllCollections()
-            // Sort by childCount descending (largest collections first)
-            let sorted = allCollections
-                .filter { ($0.childCount ?? 0) > 0 }
-                .sorted { ($0.childCount ?? 0) > ($1.childCount ?? 0) }
+            // Largest first; one entry for a name that several servers have.
+            let merged = try await APIClient.shared.plexCollections()
 
             await MainActor.run {
-                self.collections = sorted
+                self.collections = merged
                 self.isLoading = false
             }
         } catch {
@@ -162,20 +159,9 @@ struct CollectionRowsSettingsView: View {
         }
     }
 
-    private func toggleCollection(_ ratingKey: String, visible: Bool) {
-        var currentHidden = profileSettings.hiddenCollectionKeys
-
-        if visible {
-            // Remove from hidden list
-            currentHidden.removeAll { $0 == ratingKey }
-        } else {
-            // Add to hidden list
-            if !currentHidden.contains(ratingKey) {
-                currentHidden.append(ratingKey)
-            }
-        }
-
-        profileSettings.hiddenCollectionKeys = currentHidden
+    private func toggleCollection(_ keys: [String], visible: Bool) {
+        let others = profileSettings.hiddenCollectionKeys.filter { !keys.contains($0) }
+        profileSettings.hiddenCollectionKeys = visible ? others : others + keys
     }
 }
 

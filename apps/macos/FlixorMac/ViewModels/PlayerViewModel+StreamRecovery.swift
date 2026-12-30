@@ -103,6 +103,7 @@ extension PlayerViewModel {
 
         isPerformingStreamRecovery = true
         streamRecoveryFailed = false
+        carryTracks()
         streamEngineStatus = .recoveringSource(attempt: streamRecoveryAttempts, maxAttempts: maxStreamRecoveryAttempts)
         error = nil
         isLoading = true

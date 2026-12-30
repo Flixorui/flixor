@@ -13,6 +13,8 @@ import SwiftUI
 /// Top-centre status, visible with or without the controls. Never takes clicks.
 struct PlayerStatusStack: View {
     let status: String?
+    /// What the player did by itself ("Skipped Intro", "Transcoded by Plex").
+    var notice: String?
     let isSpeedBoostActive: Bool
     let feedback: String?
 
@@ -44,6 +46,14 @@ struct PlayerStatusStack: View {
                 .transition(.opacity)
             }
 
+            if let notice {
+                Text(notice)
+                    .font(.flixor(.footnote, weight: .medium))
+                    .lineLimit(2)
+                    .modifier(PlayerPillStyle())
+                    .transition(.opacity)
+            }
+
             if let feedback {
                 Text(feedback)
                     .font(.flixor(.footnote, weight: .medium))
@@ -59,6 +69,7 @@ struct PlayerStatusStack: View {
         .allowsHitTesting(false)
         .animation(DS.Motion.standard, value: isSpeedBoostActive)
         .animation(DS.Motion.standard, value: status)
+        .animation(DS.Motion.standard, value: notice)
         .animation(DS.Motion.quick, value: feedback)
     }
 }

@@ -7,7 +7,6 @@
 //
 
 import Foundation
-import FlixorKit
 
 extension PlayerViewModel {
     // MARK: - Episode browser
@@ -17,7 +16,7 @@ extension PlayerViewModel {
         if let current = streamPlaybackItem, let ref = StreamSeriesRef(item: current) {
             return "stream-episode:\(ref.baseId):\(ref.season):\(ref.episode)"
         }
-        return item.id.replacingOccurrences(of: "plex:", with: "")
+        return plexKey
     }
 
     private var currentEpisodeSeason: Int? {
@@ -79,23 +78,30 @@ extension PlayerViewModel {
     }
 
     private func loadPlexSeasonNumbers() async -> [Int] {
-        guard let showKey = item.grandparentRatingKey?.replacingOccurrences(of: "plex:", with: ""),
-              !showKey.isEmpty,
-              let plex = FlixorCore.shared.plexServer,
-              let children = try? await plex.getChildren(ratingKey: showKey) else { return [] }
-        var keys: [Int: String] = [:]
-        for season in children {
-            if let index = season.index { keys[index] = season.ratingKey }
+        if episodeBrowserPlexSeasonKeys.isEmpty, let show = item.grandparentRatingKey.flatMap(PlexPlaybackSource.scopedKey(of:)) {
+            episodeBrowserPlexSeasonKeys = await plexSeasons(of: show)
         }
-        episodeBrowserPlexSeasonKeys = keys
-        return keys.keys.sorted()
+        return episodeBrowserPlexSeasonKeys.keys.sorted()
+    }
+
+    /// The show's seasons on the server(s) it is on: number and key.
+    func plexSeasons(of show: String) async -> [Int: String] {
+        struct Season: Decodable { let ratingKey: String?, index: Int?, type: String? }
+        struct Answer: Decodable { let Metadata: [Season]? }
+        let answer: Answer? = try? await api.get("/api/plex/dir/library/metadata/\(show)/children")
+        let seasons = (answer?.Metadata ?? []).filter { ($0.type ?? "season") == "season" }
+        return Dictionary(seasons.compactMap { season in season.index.flatMap { index in season.ratingKey.map { (index, $0) } } }, uniquingKeysWith: { first, _ in first })
+    }
+
+    func plexEpisodes(ofSeason key: String) async -> [EpisodeMetadata] {
+        struct Answer: Decodable { let Metadata: [EpisodeMetadata]? }
+        let answer: Answer? = try? await api.get("/api/plex/dir/library/metadata/\(key)/children")
+        return (answer?.Metadata ?? []).sorted { ($0.index ?? 0) < ($1.index ?? 0) }
     }
 
     private func loadPlexEpisodes(season: Int) async -> [EpisodeMetadata] {
         guard let key = episodeBrowserPlexSeasonKeys[season] else { return [] }
-        struct EpisodeResponse: Decodable { let Metadata: [EpisodeMetadata]? }
-        let response: EpisodeResponse? = try? await api.get("/api/plex/dir/library/metadata/\(key)/children")
-        return response?.Metadata ?? []
+        return await plexEpisodes(ofSeason: key)
     }
 
     // MARK: - Sources

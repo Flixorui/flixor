@@ -485,10 +485,8 @@ final class StageSourcesController: ObservableObject, StageScreen, StageDescribi
 
     /// An addon's address often carries an account key, and a TV is a shared
     /// screen: errors show the host only.
-    private static let address = try! NSRegularExpression(pattern: #"(https?://[^/\s"',\]\)]+)[^\s"',\]\)]*"#, options: [.caseInsensitive])
-
     static func withoutAddresses(_ text: String) -> String {
-        address.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$1")
+        StremioSourcesViewModel.withoutAddresses(text)
             .replacingOccurrences(of: #":? \{\}$"#, with: "", options: .regularExpression)
     }
 

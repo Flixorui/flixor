@@ -41,8 +41,9 @@ extension DetailsViewModel {
         }
 
         addBadge("Plex")
-        playableId = "plex:\(ratingKey)"
+        playableId = PlexRef.prefixed(ratingKey)
         plexRatingKey = ratingKey
+        watchCopies(of: ratingKey)
 
         // Episodes directly (NO season picker), alongside the TMDB enhancement
         seasons = []
@@ -122,8 +123,9 @@ extension DetailsViewModel {
         }
 
         addBadge("Plex")
-        playableId = "plex:\(ratingKey)"
+        playableId = PlexRef.prefixed(ratingKey)
         plexRatingKey = ratingKey
+        watchCopies(of: ratingKey)
 
         // Try to find TMDB ID from the parent TV show
         // For episodes, we always want the SHOW's TMDB ID (not episode-specific IDs)
@@ -148,10 +150,8 @@ extension DetailsViewModel {
         if let showKey = meta.grandparentRatingKey {
             do {
                 print("📡 [loadEpisodeDirect] Fetching show metadata for TMDB ID...")
-                guard let plexServer = FlixorCore.shared.plexServer else {
-                    throw NSError(domain: "DetailsVM", code: -1, userInfo: [NSLocalizedDescriptionKey: String(localized: "No Plex server")])
-                }
-                let showItem = try await plexServer.getMetadata(ratingKey: showKey)
+                let target = try api.plexTarget(showKey)
+                let showItem = try await target.service.getMetadata(ratingKey: target.key)
                 let showMeta = plexItemToMeta(showItem)
                 if let tm = showMeta.Guid?.compactMap({ $0.id }).first(where: { $0.contains("tmdb://") || $0.contains("themoviedb://") }),
                    let tid = extractTmdbShowId(from: tm) {

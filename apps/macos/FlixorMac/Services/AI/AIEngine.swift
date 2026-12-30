@@ -112,7 +112,7 @@ enum AIService {
         do {
             return try await generate(request, kind: kind, key: key, model: model)
         } catch {
-            guard kind != .apple, fallback, AppleEngine.availability == nil else { throw error }
+            guard !Task.isCancelled, kind != .apple, fallback, AppleEngine.availability == nil else { throw error }
             logWarn("[AI] \(kind.shortLabel) failed (\(error.localizedDescription)); using Apple Intelligence")
             return try await AppleEngine().generateJSON(request)
         }
@@ -174,7 +174,7 @@ extension AIService {
             case .openAI: return try await OpenAIEngine(key: key, model: model).chat(instructions: instructions, history: history, tools: tools, onText: onText)
             }
         } catch {
-            guard !(error is CancellationError), kind != .apple, fallback, AppleEngine.availability == nil else { throw error }
+            guard !Task.isCancelled, !(error is CancellationError), kind != .apple, fallback, AppleEngine.availability == nil else { throw error }
             logWarn("[AI] \(kind.shortLabel) chat failed (\(error.localizedDescription)); using Apple Intelligence")
             return try await AppleEngine().chat(instructions: instructions, history: history, tools: tools, onText: onText)
         }

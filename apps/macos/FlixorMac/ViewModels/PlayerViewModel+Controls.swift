@@ -148,6 +148,7 @@ extension PlayerViewModel {
         engine.fetchPerformanceStats { [weak self] stats in
             self?.performanceStats = stats
         }
+        refreshNowPlaying()
     }
 
     // MARK: - Chapter Navigation

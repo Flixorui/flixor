@@ -16,6 +16,7 @@ struct LiveTVGuideView: View {
     /// Hours from the current half hour.
     @State private var offsetHours = 0
     @State private var selected: (channel: LiveChannel, program: LiveProgram)?
+    @State private var details: LiveChannel?
     @Environment(\.flixorTheme) private var theme
 
     private static let windowMinutes: Double = 180
@@ -33,7 +34,7 @@ struct LiveTVGuideView: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: DS.Space.s4) {
                     Text("Guide").flixorFont(.largeTitle, weight: .bold)
-                    Text("\(store.market.title) · \(LiveTVStore.genreLabel(store.genre, market: store.market)) · \(channels.count) channels")
+                    Text("\(store.market.title) · \(LiveTVStore.genreLabel(store.genre, market: store.market)) · \(channels.count) channel\(channels.count == 1 ? "" : "s")")
                         .flixorFont(.callout).foregroundStyle(theme.textTertiary)
                 }
                 Spacer()
@@ -53,16 +54,25 @@ struct LiveTVGuideView: View {
                 let perMinute = width / Self.windowMinutes
                 VStack(spacing: 0) {
                     timeHeader(perMinute: perMinute, width: width)
-                    ScrollView {
-                        LazyVStack(spacing: DS.Space.s4) {
-                            ForEach(channels) { channel in
-                                guideRow(channel, perMinute: perMinute, width: width)
-                                    .onAppear { store.noteGuideVisible(channel.id) }
-                                    .onDisappear { store.noteGuideHidden(channel.id) }
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            if channels.isEmpty {
+                                Text(store.emptyMessage)
+                                    .flixorFont(.body).foregroundStyle(theme.textSecondary)
+                                    .frame(maxWidth: .infinity, minHeight: 240)
                             }
+                            LazyVStack(spacing: DS.Space.s4) {
+                                ForEach(channels) { channel in
+                                    guideRow(channel, perMinute: perMinute, width: width)
+                                        .contextMenu { LiveTVChannelMenu(channel: channel, onPlay: { onPlay(channel) }, onDetails: { details = channel }) }
+                                        .onAppear { store.noteGuideVisible(channel.id) }
+                                        .onDisappear { store.noteGuideHidden(channel.id) }
+                                }
+                            }
+                            .padding(.top, DS.Space.s8)
+                            .padding(.bottom, 200)
                         }
-                        .padding(.top, DS.Space.s8)
-                        .padding(.bottom, 200)
+                        .revealsLiveTVChannel(proxy)
                     }
                 }
                 .padding(.horizontal, DS.Space.s32)
@@ -76,6 +86,9 @@ struct LiveTVGuideView: View {
             }
         }
         .animation(DS.Motion.standard, value: selected?.program.id)
+        .sheet(item: $details) { channel in
+            LiveTVChannelDetails(channel: channel) { details = nil }
+        }
     }
 
     private func timeHeader(perMinute: CGFloat, width: CGFloat) -> some View {
@@ -215,7 +228,9 @@ struct LiveTVGuideView: View {
                         LiveTVPillButton(icon: "play.fill", title: "Watch live", prominent: true) { onPlay(channel) }
                             .keyboardShortcut(.defaultAction)
                     } else {
-                        Text("Starts at \(LiveTVFormat.time.string(from: program.start))")
+                        Text(program.start > store.now
+                             ? "Starts at \(LiveTVFormat.time.string(from: program.start))"
+                             : "Ended at \(LiveTVFormat.time.string(from: program.end))")
                             .flixorFont(.callout, weight: .semibold).foregroundStyle(theme.textSecondary)
                     }
                     Spacer()

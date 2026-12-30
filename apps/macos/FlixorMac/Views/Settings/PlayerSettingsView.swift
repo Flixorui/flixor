@@ -5,6 +5,7 @@
 //  Player settings
 //
 
+import FlixorAether
 import SwiftUI
 
 struct PlayerSettingsView: View {
@@ -32,14 +33,6 @@ struct PlayerSettingsView: View {
         )
     }
 
-    // Buffer size binding (global)
-    private var bufferSizeBinding: Binding<Int> {
-        Binding(
-            get: { defaults.bufferSize },
-            set: { defaults.bufferSize = $0 }
-        )
-    }
-
     // Raise quiet audio binding (global, AetherEngine only)
     private var raiseQuietAudioBinding: Binding<Bool> {
         Binding(
@@ -48,7 +41,32 @@ struct PlayerSettingsView: View {
         )
     }
 
-    private var usesAether: Bool { defaults.playerBackend == .aether }
+    private var usesAether: Bool { backend == .aether }
+
+    // AetherEngine's own settings and the engine choice: plain defaults, mirrored so the rows follow them.
+    @State private var backend = UserDefaults.standard.playerBackend
+    @State private var losslessAudio = UserDefaults.standard.aetherLosslessAudio
+    @State private var objectAudio = UserDefaults.standard.aetherObjectAudio
+    @State private var objectLayout = UserDefaults.standard.aetherObjectAudioLayout
+    @State private var profile7 = UserDefaults.standard.aetherDolbyVisionP7
+    @State private var preferDirectPlay = UserDefaults.standard.preferDirectPlay
+    @State private var allowDirectStream = UserDefaults.standard.allowDirectStream
+    @State private var defaultQuality = UserDefaults.standard.plexDefaultQuality
+    @State private var statsAtStart = UserDefaults.standard.showsPlaybackStatsAtStart
+    @State private var bufferSize = UserDefaults.standard.bufferSize
+
+    private func readEngineSettings() {
+        backend = defaults.playerBackend
+        losslessAudio = defaults.aetherLosslessAudio
+        objectAudio = defaults.aetherObjectAudio
+        objectLayout = defaults.aetherObjectAudioLayout
+        profile7 = defaults.aetherDolbyVisionP7
+        preferDirectPlay = defaults.preferDirectPlay
+        allowDirectStream = defaults.allowDirectStream
+        defaultQuality = defaults.plexDefaultQuality
+        statsAtStart = defaults.showsPlaybackStatsAtStart
+        bufferSize = defaults.bufferSize
+    }
 
     // Max volume binding (global)
     private var maxVolumeBinding: Binding<Int> {
@@ -94,13 +112,68 @@ struct PlayerSettingsView: View {
                     iconColor: .blue,
                     title: "Playback Engine",
                     subtitle: usesAether
-                        ? "Plays everything in Flixor"
-                        : "Chosen by a hidden setting; AetherEngine is the default",
+                        ? "AetherEngine is Flixor’s own player and the default. MPV is the second choice. Applies from the next title"
+                        : "MPV has no Dolby Atmos output and none of the AetherEngine settings. Applies from the next title",
+                    showDivider: PlayerBackend.offersMPVFallback && usesAether
+                ) {
+                    Picker("", selection: $backend) {
+                        ForEach(PlayerBackend.allCases) { Text(verbatim: $0.rawValue).tag($0) }
+                    }
+                    .labelsHidden()
+                    .frame(width: 140)
+                    .accessibilityLabel("Playback engine")
+                }
+
+                if PlayerBackend.offersMPVFallback, usesAether {
+                    SettingsRow(
+                        icon: "questionmark.circle.fill",
+                        iconColor: .gray,
+                        title: "When a Title Can’t Play",
+                        subtitle: "On this version of macOS the player asks whether to play it with MPV instead",
+                        showDivider: false
+                    ) { EmptyView() }
+                }
+            }
+
+            if usesAether { aetherCard }
+
+            // Plex - GLOBAL
+            SettingsCard(title: "Plex Playback") {
+                SettingsRow(
+                    icon: "play.circle.fill",
+                    iconColor: .orange,
+                    title: "Prefer Direct Play",
+                    subtitle: "Play the original file when the server allows it"
+                ) {
+                    Toggle("", isOn: $preferDirectPlay)
+                        .labelsHidden()
+                        .accessibilityLabel("Prefer direct play")
+                }
+
+                SettingsRow(
+                    icon: "arrow.triangle.swap",
+                    iconColor: .orange,
+                    title: "Allow Direct Stream",
+                    subtitle: "Repackage without re-encoding when direct play isn’t possible"
+                ) {
+                    Toggle("", isOn: $allowDirectStream)
+                        .labelsHidden()
+                        .accessibilityLabel("Allow direct stream")
+                }
+
+                SettingsRow(
+                    icon: "sparkles.tv",
+                    iconColor: .orange,
+                    title: "Default Quality",
+                    subtitle: "Plex quality for new sessions",
                     showDivider: false
                 ) {
-                    Text(verbatim: usesAether ? "AetherEngine" : "MPV")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                    Picker("", selection: $defaultQuality) {
+                        ForEach(PlaybackQuality.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .labelsHidden()
+                    .frame(width: 160)
+                    .accessibilityLabel("Default quality")
                 }
             }
 
@@ -137,10 +210,12 @@ struct PlayerSettingsView: View {
                     icon: "memorychip",
                     iconColor: .purple,
                     title: "Buffer Size",
-                    subtitle: "Amount of video data to pre-load",
+                    subtitle: usesAether
+                        ? "Reads ahead: \(AetherOptions.readAheadLabel(megabytes: bufferSize)). Applies from the next title"
+                        : "Amount of video data to pre-load",
                     showDivider: false
                 ) {
-                    Picker("", selection: bufferSizeBinding) {
+                    Picker("", selection: $bufferSize) {
                         ForEach(bufferOptions, id: \.self) { size in
                             Text("\(size) MB").tag(size)
                         }
@@ -156,7 +231,7 @@ struct PlayerSettingsView: View {
                     icon: "gobackward.5",
                     iconColor: .orange,
                     title: "Small Seek",
-                    subtitle: "Arrow key seek duration"
+                    subtitle: "Arrow keys and the player’s skip buttons"
                 ) {
                     Stepper("\(profileSettings.seekTimeSmall)s", value: $profileSettings.seekTimeSmall, in: 1...120, step: 5)
                         .frame(width: 100)
@@ -312,8 +387,7 @@ struct PlayerSettingsView: View {
                     icon: "aspectratio",
                     iconColor: .blue,
                     title: "Video Aspect",
-                    subtitle: "How video fills the player",
-                    showDivider: false
+                    subtitle: "How video fills the player"
                 ) {
                     Picker("", selection: $engineSettings.aspectMode) {
                         ForEach(PlayerAspectMode.allCases) { mode in
@@ -323,6 +397,18 @@ struct PlayerSettingsView: View {
                     .labelsHidden()
                     .frame(width: 110)
                     .accessibilityLabel("Video aspect mode")
+                }
+
+                SettingsRow(
+                    icon: "info.circle.fill",
+                    iconColor: .gray,
+                    title: "Playback Statistics",
+                    subtitle: "Codec, bitrate and dropped frames over the video when playback starts (I in the player)",
+                    showDivider: false
+                ) {
+                    Toggle("", isOn: $statsAtStart)
+                        .labelsHidden()
+                        .accessibilityLabel("Playback statistics")
                 }
             }
 
@@ -544,7 +630,14 @@ struct PlayerSettingsView: View {
             engineSettings.reload()
             skipSettings.reload()
             loadColors()
+            readEngineSettings()
         }
+        .onChange(of: backend) { defaults.playerBackend = $0 }
+        .onChange(of: bufferSize) { defaults.bufferSize = $0 }
+        .modifier(EngineSettingsWriter(
+            losslessAudio: losslessAudio, objectAudio: objectAudio, objectLayout: objectLayout, profile7: profile7,
+            preferDirectPlay: preferDirectPlay, allowDirectStream: allowDirectStream, defaultQuality: defaultQuality, statsAtStart: statsAtStart
+        ))
         .onChange(of: subtitleTextColor) { newColor in
             let hex = newColor.toHex()
             guard hex != defaults.subtitleTextColor else { return }
@@ -568,6 +661,68 @@ struct PlayerSettingsView: View {
         .onChange(of: profileSettings.subtitleBackgroundOpacity) { _ in PlaybackEngineSettingsModel.notifyPlayer() }
     }
 
+    // MARK: - AetherEngine
+
+    private var aetherCard: some View {
+        SettingsCard(title: "AetherEngine") {
+            SettingsRow(
+                icon: "hifispeaker.2.fill",
+                iconColor: .indigo,
+                title: "Lossless Audio",
+                subtitle: "TrueHD, DTS-HD MA, DTS and PCM tracks as multichannel PCM. Off: Dolby Digital Plus 5.1. Applies from the next title"
+            ) {
+                Toggle("", isOn: $losslessAudio)
+                    .labelsHidden()
+                    .accessibilityLabel("Lossless audio")
+            }
+
+            SettingsRow(
+                icon: "airpodsmax",
+                iconColor: .indigo,
+                title: "Atmos & DTS:X Height Channels (Beta)",
+                subtitle: AetherOptions.canRenderHeights
+                    ? "TrueHD Atmos and DTS:X tracks keep the sound from above. Applies from the next title"
+                    : "Needs macOS 26 or later"
+            ) {
+                Toggle("", isOn: AetherOptions.canRenderHeights ? $objectAudio : .constant(false))
+                    .labelsHidden()
+                    .disabled(!AetherOptions.canRenderHeights)
+                    .accessibilityLabel("Atmos and DTS:X height channels")
+            }
+
+            if objectAudio, AetherOptions.canRenderHeights {
+                SettingsRow(
+                    icon: "square.grid.3x3.fill",
+                    iconColor: .indigo,
+                    title: "Height Speaker Layout",
+                    subtitle: "The speakers the height channels are mixed for"
+                ) {
+                    Picker("", selection: $objectLayout) {
+                        ForEach(SpatialSpeakerLayout.allCases, id: \.self) { Text(verbatim: $0.rawValue).tag($0) }
+                    }
+                    .labelsHidden()
+                    .frame(width: 100)
+                    .accessibilityLabel("Height speaker layout")
+                }
+            }
+
+            SettingsRow(
+                icon: "opticaldisc.fill",
+                iconColor: .yellow,
+                title: "Dolby Vision Profile 7 (UHD Blu-ray)",
+                subtitle: LocalizedStringKey(profile7.detail),
+                showDivider: false
+            ) {
+                Picker("", selection: $profile7) {
+                    ForEach(DolbyVisionP7Mode.allCases) { Text($0.name).tag($0) }
+                }
+                .labelsHidden()
+                .frame(width: 190)
+                .accessibilityLabel("Dolby Vision Profile 7")
+            }
+        }
+    }
+
     // MARK: - Color Helpers
 
     private func loadColors() {
@@ -579,11 +734,38 @@ struct PlayerSettingsView: View {
     private func resetToDefaults() {
         defaults.resetPlayerSettings()
         defaults.resetPlaybackEngineSettings()
+        defaults.resetAetherSettings()
+        readEngineSettings()
         engineSettings.reload()
         skipSettings.resetToDefaults()
         // Reload colors after reset
         loadColors()
         PlaybackEngineSettingsModel.notifyPlayer()
+    }
+}
+
+/// Writes the mirrored settings back as they change.
+private struct EngineSettingsWriter: ViewModifier {
+    let losslessAudio: Bool
+    let objectAudio: Bool
+    let objectLayout: SpatialSpeakerLayout
+    let profile7: DolbyVisionP7Mode
+    let preferDirectPlay: Bool
+    let allowDirectStream: Bool
+    let defaultQuality: PlaybackQuality
+    let statsAtStart: Bool
+
+    func body(content: Content) -> some View {
+        let defaults = UserDefaults.standard
+        content
+            .onChange(of: losslessAudio) { defaults.aetherLosslessAudio = $0 }
+            .onChange(of: objectAudio) { defaults.aetherObjectAudio = $0 }
+            .onChange(of: objectLayout) { defaults.aetherObjectAudioLayout = $0 }
+            .onChange(of: profile7) { defaults.aetherDolbyVisionP7 = $0 }
+            .onChange(of: preferDirectPlay) { defaults.preferDirectPlay = $0 }
+            .onChange(of: allowDirectStream) { defaults.allowDirectStream = $0 }
+            .onChange(of: defaultQuality) { defaults.plexDefaultQuality = $0 }
+            .onChange(of: statsAtStart) { defaults.showsPlaybackStatsAtStart = $0 }
     }
 }
 

@@ -26,10 +26,8 @@ extension DetailsViewModel {
         let mapsToPlex = !skipPlexMapping && !AppModeStore.shared.isStremioOnly
         let guidLookup = mapsToPlex ? startPlexGuidLookup(media: media, tmdbId: id) : nil
 
-        async let logo: Void = loadTMDBLogo(media: media, id: id)
-        async let credits: Void = loadTMDBCredits(media: media, id: id)
-        async let rows: Void = loadTMDBRows(media: media, id: id)
-        async let trailers: Void = loadTMDBTrailers()
+        // Settings > TMDB > Enrich Metadata, as on Apple TV: logo, cast and crew, related titles, trailers.
+        async let extras: Void = loadTMDBExtras(media: media, id: id)
         async let overseerr: Void = loadOverseerrStatus()
 
         var detailsError: Error?
@@ -65,8 +63,17 @@ extension DetailsViewModel {
             }
         }
 
-        _ = await (logo, credits, rows, trailers, overseerr)
+        _ = await (extras, overseerr)
         if let detailsError { throw detailsError }
+    }
+
+    private func loadTMDBExtras(media: String, id: String) async {
+        guard UserDefaults.standard.tmdbEnrichMetadata else { return }
+        async let logo: Void = loadTMDBLogo(media: media, id: id)
+        async let credits: Void = loadTMDBCredits(media: media, id: id)
+        async let rows: Void = loadTMDBRows(media: media, id: id)
+        async let trailers: Void = loadTMDBTrailers()
+        _ = await (logo, credits, rows, trailers)
     }
 
     private func loadSeasonsAndEpisodesIfTV(media: String) async {
@@ -118,7 +125,8 @@ extension DetailsViewModel {
 
         let d: TDetails = try await api.get("/api/tmdb/\(media)/\(id)")
         self.title = d.title ?? d.name ?? self.title
-        self.overview = d.overview ?? self.overview
+        // Blank when TMDB has no summary in the metadata language: keep the library's.
+        if let overview = d.overview, !overview.isEmpty { self.overview = overview }
         self.posterURL = ImageService.shared.proxyImageURL(url: d.poster_path.flatMap { "https://image.tmdb.org/t/p/w500\($0)" })
         if let y = (d.release_date ?? d.first_air_date)?.prefix(4) { self.year = String(y) }
         self.genres = (d.genres ?? []).map { $0.name }
@@ -227,7 +235,7 @@ extension DetailsViewModel {
 
             // Extract Directors and Writers from crew
             let allCrew = cr.crew ?? []
-            self.directors = allCrew.filter { ($0.job?.lowercased() ?? "").contains("director") && $0.department?.lowercased() == "directing" }
+            self.directors = allCrew.filter { ["director", "co-director"].contains($0.job?.lowercased()) }
                 .compactMap { $0.name }
                 .removingDuplicates()
             self.writers = allCrew.filter {
@@ -324,8 +332,16 @@ extension DetailsViewModel {
             let response: VideosResponse = try await api.get("/api/tmdb/\(media)/\(tid)/videos")
 
             // Filter to YouTube videos and prioritize trailers
-            let videos = (response.results ?? [])
+            var videos = (response.results ?? [])
                 .filter { ($0.site?.lowercased() ?? "") == "youtube" && $0.key != nil }
+            // None in the metadata language: the ones in TMDB's own.
+            if videos.isEmpty, TMDBConfiguration.applied.language != "en-US", let number = Int(tid) {
+                let tmdb = FlixorCore.shared.tmdb
+                let any = try await media == "tv" ? tmdb.getTVVideosAllLanguages(id: number) : tmdb.getMovieVideosAllLanguages(id: number)
+                videos = any.results.filter { $0.site?.lowercased() == "youtube" && $0.key != nil }.map {
+                    VideoResult(id: $0.id, key: $0.key, name: $0.name, site: $0.site, type: $0.type, official: $0.official, published_at: $0.publishedAt)
+                }
+            }
 
             // Sort: official trailers first, then by type
             let sorted = videos.sorted { a, b in

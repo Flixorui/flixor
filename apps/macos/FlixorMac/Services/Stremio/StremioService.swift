@@ -264,7 +264,13 @@ actor StremioService {
         }
     }
 
-    func installAddon(from url: String, suppressRemovedDefaultCleanup: Bool = false) async throws -> StremioAddonManifest {
+    /// `replacing`: the installation this link reconfigures. If the link is for the same addon, it
+    /// takes that installation's place and id, so the addon order and rows built on it carry over.
+    func installAddon(
+        from url: String,
+        replacing replacedId: String? = nil,
+        suppressRemovedDefaultCleanup: Bool = false
+    ) async throws -> StremioAddonManifest {
         await ensureInitialized()
 
         let manifestURL = normalizeStremioManifestURL(url)
@@ -272,11 +278,14 @@ actor StremioService {
             throw StremioError(message: String(localized: "Manifest URL is required"))
         }
 
-        logger.info("[Stremio] Installing addon", data: ["manifestUrl": manifestURL])
+        // An addon's address often holds an account key: only its host is logged.
+        let host = URL(string: manifestURL)?.host ?? ""
+        logger.info("[Stremio] Installing addon", data: ["host": host])
 
         do {
-            let manifest = try await getManifest(from: manifestURL)
-            let existing = addons.values.filter { $0.id == manifest.id }
+            var manifest = try await getManifest(from: manifestURL)
+            if let replacedId, addons[replacedId]?.id == manifest.id { manifest.installationId = replacedId }
+            let existing = addons.values.filter { $0.id == manifest.id && $0.installationId != manifest.installationId }
             if !existing.isEmpty && !addonProvidesStreams(manifest) {
                 throw StremioError(message: String(localized: "This addon is already installed. Multiple installs are only allowed for stream providers."))
             }
@@ -299,13 +308,13 @@ actor StremioService {
                 "id": manifest.id,
                 "installationId": manifest.installationId,
                 "name": manifest.name,
-                "manifestUrl": manifest.originalURL ?? manifestURL,
+                "host": host,
             ])
             return manifest
         } catch {
             let message = error.localizedDescription
             logger.error("[Stremio] Failed to install addon", data: [
-                "manifestUrl": manifestURL,
+                "host": host,
                 "error": message,
             ])
             throw StremioError(message: message)
@@ -560,7 +569,6 @@ actor StremioService {
             _ = try await installAddon(from: STREMIO_DEFAULT_OPEN_SUBTITLES_URL, suppressRemovedDefaultCleanup: true)
         } catch {
             logger.warn("[Stremio] Failed to install default OpenSubtitles addon", data: [
-                "manifestUrl": STREMIO_DEFAULT_OPEN_SUBTITLES_URL,
                 "error": error.localizedDescription,
             ])
         }
@@ -715,6 +723,8 @@ actor StremioService {
         request.timeoutInterval = config.timeout
         request.setValue(config.accept, forHTTPHeaderField: "Accept")
 
+        // Errors are shown and logged: the host only, never the address.
+        let host = url.host ?? ""
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let httpResponse = response as? HTTPURLResponse else {
@@ -723,11 +733,11 @@ actor StremioService {
 
             guard (200..<300).contains(httpResponse.statusCode) else {
                 let responseText = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let summary = String(responseText.prefix(240))
+                let summary = String(StremioSourcesViewModel.withoutAddresses(responseText).prefix(240))
                 if summary.isEmpty {
-                    throw StremioError(message: String(localized: "HTTP \(httpResponse.statusCode) from \(url.absoluteString)"))
+                    throw StremioError(message: String(localized: "HTTP \(httpResponse.statusCode) from \(host)"))
                 }
-                throw StremioError(message: String(localized: "HTTP \(httpResponse.statusCode) from \(url.absoluteString): \(summary)"))
+                throw StremioError(message: String(localized: "HTTP \(httpResponse.statusCode) from \(host): \(summary)"))
             }
             return data
         } catch let error as StremioError {
@@ -735,9 +745,9 @@ actor StremioService {
         } catch let error as URLError {
             switch error.code {
             case .timedOut:
-                throw StremioError(message: String(localized: "Request timed out while fetching \(url.absoluteString)"))
+                throw StremioError(message: String(localized: "Request timed out while fetching \(host)"))
             case .notConnectedToInternet, .networkConnectionLost, .cannotConnectToHost, .cannotFindHost:
-                throw StremioError(message: String(localized: "Network error while fetching \(url.absoluteString)"))
+                throw StremioError(message: String(localized: "Network error while fetching \(host)"))
             default:
                 throw StremioError(message: error.localizedDescription)
             }

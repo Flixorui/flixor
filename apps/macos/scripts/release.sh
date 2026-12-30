@@ -39,13 +39,15 @@
 # Environment
 #   FLIXOR_SIGN_ID          Signing identity (default: the Developer ID Application one).
 #   FLIXOR_NOTARY_PROFILE   notarytool keychain profile (default: flixor-notary).
+#   FLIXOR_LIVE_TV_LINEUP   personal only: lineup file to include (default: the xtream-web export
+#                           in ~/Library/Application Support/Flixor/LiveTV).
 
 set -euo pipefail
 setopt null_glob
 
 SCRIPT=${0:A}
 # In a zsh function $0 is the function's name, hence SCRIPT.
-usage() { sed -n '2,41p' "$SCRIPT" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,43p' "$SCRIPT" | sed 's/^# \{0,1\}//'; }
 
 MACOS_DIR=${SCRIPT:h:h}
 REPO_DIR=${MACOS_DIR:h:h}
@@ -195,6 +197,7 @@ BUNDLED_KEYS=(FlixorBundledMyBlurayKey FlixorBundledFlixPatrolURL FlixorBundledF
 if [[ $EDITION != personal ]]; then
   (( HAS_LIVETV == 0 )) || fail "The $EDITION build contains Live TV code. Not packaging it."
   (( HAS_ATS == 0 )) || fail "The $EDITION build has the personal App Transport Security exception. Not packaging it."
+  [[ ! -e $BUILT/Contents/Resources/curated-lineup.json ]] || fail "The $EDITION build carries the Live TV lineup. Not packaging it."
   echo "No Live TV code, no ATS exception."
 fi
 if [[ $EDITION == friends ]]; then
@@ -226,6 +229,18 @@ step "Signing with Developer ID (hardened runtime, secure timestamp)"
 APP=$DIST/Flixor.app
 rm -rf "$APP" "$DIST/$NAME".{dmg,zip} "$DIST/$NAME"-notary*.json
 ditto "$BUILT" "$APP"
+
+# Personal edition only: the curated Live TV lineup, for a Mac without the xtream-web export
+# (that Mac's own export in Application Support is used first).
+if [[ $EDITION == personal ]]; then
+  LINEUP=${FLIXOR_LIVE_TV_LINEUP:-$HOME/Library/Application Support/Flixor/LiveTV/curated-lineup.json}
+  if [[ -f $LINEUP ]]; then
+    install -m 644 "$LINEUP" "$APP/Contents/Resources/curated-lineup.json"
+    echo "Live TV lineup included."
+  else
+    warn "Live TV lineup not found: run the xtream-web lineup export to include it."
+  fi
+fi
 
 sign() { codesign --force --timestamp --options runtime -s "$FLIXOR_SIGN_ID" "$@" 2>&1 | grep -v "replacing existing signature" || true; }
 

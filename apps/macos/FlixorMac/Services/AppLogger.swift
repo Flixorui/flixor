@@ -412,6 +412,8 @@ final class AppLogger: ObservableObject {
         for value in values where result.contains(value) {
             result = result.replacingOccurrences(of: value, with: "[REDACTED]")
         }
+        // Addon and stream addresses often hold an account key: every address is cut to its host.
+        if result.contains("://") { result = StremioSourcesViewModel.withoutAddresses(result) }
         let lowered = result.lowercased()
         guard sensitiveKeywords.contains(where: { lowered.contains($0) }) else { return result }
         for pattern in sensitivePatterns {
@@ -429,7 +431,7 @@ final class AppLogger: ObservableObject {
         }
 
         if JSONSerialization.isValidJSONObject(data),
-           let jsonData = try? JSONSerialization.data(withJSONObject: data, options: .prettyPrinted),
+           let jsonData = try? JSONSerialization.data(withJSONObject: data, options: [.prettyPrinted, .withoutEscapingSlashes]),
            let string = String(data: jsonData, encoding: .utf8) {
             return string
         }

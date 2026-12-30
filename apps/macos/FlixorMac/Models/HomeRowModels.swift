@@ -89,6 +89,8 @@ struct HomeRowDescriptor: Codable, Identifiable, Equatable {
 
 /// Stable id of the Continue Watching row.
 let homeContinueWatchingRowId = "continue-watching"
+/// Stable id of the On Deck row.
+let homeOnDeckRowId = "on-deck"
 /// Stable id of the combined Plex/Trakt watchlist row.
 let homeWatchlistRowId = "combined-watchlist"
 

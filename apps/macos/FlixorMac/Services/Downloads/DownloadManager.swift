@@ -153,6 +153,8 @@ class DownloadManager: NSObject, ObservableObject {
         parentIndex: Int?,
         index: Int?
     ) {
+        let (serverId, ratingKey) = Self.source(of: ratingKey, serverId: serverId)
+        let grandparentRatingKey = grandparentRatingKey.map { PlexRef.split($0).ratingKey }
         let globalKey = "\(serverId):\(ratingKey)"
 
         // Check if already downloaded
@@ -194,6 +196,12 @@ class DownloadManager: NSObject, ObservableObject {
 
         // Start processing
         processQueue()
+    }
+
+    /// The server a (scoped) key names, else `serverId`, and the plain key a download is stored under.
+    static func source(of ratingKey: String, serverId: String) -> (serverId: String, ratingKey: String) {
+        let (named, key) = PlexRef.split(ratingKey)
+        return (named ?? serverId, key)
     }
 
     /// Check if an item is downloaded
@@ -335,6 +343,13 @@ class DownloadManager: NSObject, ObservableObject {
         }
     }
 
+    /// The server the title is on; the home server when it was queued before the app knew several.
+    private static func service(for task: DownloadTask) -> PlexServerService? {
+        let core = FlixorCore.shared
+        if task.serverId == core.server?.id { return core.plexServer }
+        return core.plexPool.service(for: task.serverId)
+    }
+
     private func performDownload(_ task: DownloadTask) async {
         var task = task
 
@@ -344,7 +359,7 @@ class DownloadManager: NSObject, ObservableObject {
 
         do {
             // 1. Get Plex server
-            guard let plexServer = FlixorCore.shared.plexServer else {
+            guard let plexServer = Self.service(for: task) else {
                 throw DownloadError.noServer
             }
 
@@ -359,13 +374,11 @@ class DownloadManager: NSObject, ObservableObject {
             }
 
             // 4. Construct the download URL using the part key
-            guard let baseUrl = FlixorCore.shared.connection?.uri,
-                  let token = FlixorCore.shared.getPlexToken() else {
-                throw DownloadError.noServer
-            }
+            let baseUrl = plexServer.address.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let token = plexServer.accessToken
             let downloadUrl = "\(baseUrl)\(partKey)?X-Plex-Token=\(token)"
 
-            print("[DownloadManager] Download URL: \(downloadUrl)")
+            print("[DownloadManager] Download URL: \(baseUrl)\(partKey)")
 
             guard let url = URL(string: downloadUrl) else {
                 throw DownloadError.invalidUrl
@@ -403,9 +416,7 @@ class DownloadManager: NSObject, ObservableObject {
             request.setValue("macOS", forHTTPHeaderField: "X-Plex-Platform")
             request.setValue("Generic", forHTTPHeaderField: "X-Plex-Client-Profile-Name")
 
-            if let plexToken = FlixorCore.shared.getPlexToken() {
-                request.setValue(plexToken, forHTTPHeaderField: "X-Plex-Token")
-            }
+            request.setValue(token, forHTTPHeaderField: "X-Plex-Token")
 
             // 7. Start the download task
             let downloadTask = urlSession.downloadTask(with: request)
@@ -624,7 +635,7 @@ class DownloadManager: NSObject, ObservableObject {
     // MARK: - Artwork Download
 
     private func downloadArtwork(thumb: String, task: DownloadTask) async -> String? {
-        guard let plexServer = FlixorCore.shared.plexServer,
+        guard let plexServer = Self.service(for: task),
               let imageUrlString = plexServer.getImageUrl(path: thumb, width: 400),
               let imageUrl = URL(string: imageUrlString) else {
             return nil
@@ -649,8 +660,8 @@ class DownloadManager: NSObject, ObservableObject {
 
             // Download artwork data
             var request = URLRequest(url: imageUrl)
-            if let token = FlixorCore.shared.getPlexToken() {
-                request.setValue(token, forHTTPHeaderField: "X-Plex-Token")
+            if imageUrlString.hasPrefix(plexServer.address) {
+                request.setValue(plexServer.accessToken, forHTTPHeaderField: "X-Plex-Token")
             }
 
             let (data, _) = try await urlSession.data(for: request)

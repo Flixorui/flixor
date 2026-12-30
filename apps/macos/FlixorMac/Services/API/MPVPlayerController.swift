@@ -44,6 +44,7 @@ class MPVPlayerController: PlaybackEngine {
     /// Playback has started (first playback-restart) since the current file began loading.
     private var cachedPlaybackStarted = false
     private var cachedPausedForCache = false
+    private var cachedBufferedPosition: Double?
     /// Until this time the stats overlay re-reads its per-file values on every poll:
     /// after a file or track change mpv reports the new values a moment later.
     private var staticStatsStaleUntil: CFAbsoluteTime = 0
@@ -126,9 +127,12 @@ class MPVPlayerController: PlaybackEngine {
         }
     }
 
+    private weak var videoView: NSView?
+
     func makeVideoView() -> PlayerVideoHostView {
         let view = MPVNSView()
         view.engine = self
+        videoView = view
         return view
     }
 
@@ -337,6 +341,7 @@ class MPVPlayerController: PlaybackEngine {
         mpv_observe_property(mpv, 0, "eof-reached", MPV_FORMAT_FLAG)
         mpv_observe_property(mpv, 0, "seeking", MPV_FORMAT_FLAG)
         mpv_observe_property(mpv, 0, "paused-for-cache", MPV_FORMAT_FLAG)
+        mpv_observe_property(mpv, 0, "demuxer-cache-time", MPV_FORMAT_DOUBLE)
 
         // CRITICAL: Observe HDR/EDR properties (IINA approach)
         mpv_observe_property(mpv, 0, "video-params/sig-peak", MPV_FORMAT_DOUBLE)
@@ -420,7 +425,11 @@ class MPVPlayerController: PlaybackEngine {
 
     // MARK: - Playback Control
 
+    let backend = PlayerBackend.mpv
     let startsAtPosition = false
+    /// Main thread.
+    private(set) var lastFailure: PlaybackFailure?
+    var canDelayAudio: Bool { true }
 
     /// - Parameter verifyTLS: Verify HTTPS certificates. Pass `false` for Plex
     ///   (custom/self-signed certs). Hosts on the local network are never verified.
@@ -530,6 +539,8 @@ class MPVPlayerController: PlaybackEngine {
     /// Latest `duration` from mpv, nil before the file reported one.
     var currentDuration: Double? { withCache { cachedDuration } }
 
+    var bufferedPosition: Double? { withCache { cachedBufferedPosition } }
+
     /// URL and network options of the last `loadFile`, so a second instance (seek-bar
     /// thumbnails) can open the same source the same way.
     var currentLoadOptions: MediaLoadOptions? { withCache { cachedLoadOptions } }
@@ -636,6 +647,23 @@ class MPVPlayerController: PlaybackEngine {
                     if value.format == MPV_FORMAT_FLAG {
                         track.hearingImpaired = value.u.flag != 0
                     }
+                case "visual-impaired":
+                    if value.format == MPV_FORMAT_FLAG {
+                        track.isAudioDescription = value.u.flag != 0
+                    }
+                case "codec":
+                    if value.format == MPV_FORMAT_STRING {
+                        track.codec = String(cString: value.u.string!)
+                    }
+                case "demux-channel-count":
+                    if value.format == MPV_FORMAT_INT64 {
+                        track.channels = Int(value.u.int64)
+                    }
+                case "codec-profile":
+                    if value.format == MPV_FORMAT_STRING {
+                        let profile = String(cString: value.u.string!).lowercased()
+                        if profile.contains("atmos") { track.objects = "Dolby Atmos" } else if profile.contains("dts:x") { track.objects = "DTS:X" }
+                    }
                 case "external-filename":
                     if value.format == MPV_FORMAT_STRING, let str = value.u.string {
                         track.externalFilename = String(cString: str)
@@ -702,17 +730,8 @@ class MPVPlayerController: PlaybackEngine {
     }
 
     func addExternalSubtitleFile(path: String, title: String?, language: String?, select: Bool) {
-        var args = [path]
-        if let title, !title.isEmpty {
-            args.append("title=\(title)")
-        }
-        if let language, !language.isEmpty {
-            args.append("lang=\(language)")
-        }
-        if select {
-            args.append("select=yes")
-        }
-        command(.subAdd, args: args)
+        // sub-add <file> <flags> <title> <language>, by position.
+        command(.subAdd, args: [path, select ? "select" : "auto", title ?? "", language ?? ""])
     }
 
     func clearExternalSubtitleTracks() {
@@ -918,6 +937,7 @@ class MPVPlayerController: PlaybackEngine {
                 forwardTimePos(value)
                 return
             case "duration": withCache { cachedDuration = value as? Double }
+            case "demuxer-cache-time": withCache { cachedBufferedPosition = value as? Double }
             case "paused-for-cache": withCache { cachedPausedForCache = value as? Bool ?? false }
             case "pause": if let paused = value as? Bool { withCache { cachedPaused = paused } }
             case "speed": if let speed = value as? Double { withCache { cachedSpeed = speed } }
@@ -1006,6 +1026,7 @@ class MPVPlayerController: PlaybackEngine {
             //   STOP / QUIT / REDIRECT -> "file-stopped" (a new file replaced this
             //   one, e.g. quality change or source switch, or the player closed)
             var ended = PlaybackEngineEvent.fileEnded
+            var failure: PlaybackFailure?
             if let data = event.pointee.data {
                 let endFile = data.assumingMemoryBound(to: mpv_event_end_file.self).pointee
                 switch endFile.reason {
@@ -1015,6 +1036,10 @@ class MPVPlayerController: PlaybackEngine {
                     ended = .fileError
                     if let message = mpv_error_string(endFile.error) {
                         print("❌ [MPV] File ended with error: \(String(cString: message))")
+                        let isFormat = endFile.error == MPV_ERROR_UNKNOWN_FORMAT.rawValue || endFile.error == MPV_ERROR_NOTHING_TO_PLAY.rawValue
+                        failure = PlaybackFailure(message: isFormat
+                            ? String(localized: "MPV can’t play this file (\(String(cString: message))).")
+                            : String(localized: "MPV couldn’t open the file (\(String(cString: message))). Check your connection and try again."), isFormat: isFormat)
                     }
                 default:
                     ended = .fileStopped
@@ -1022,6 +1047,7 @@ class MPVPlayerController: PlaybackEngine {
             }
             print("🏁 [MPV] File ended (\(ended))")
             DispatchQueue.main.async { [weak self] in
+                self?.lastFailure = failure
                 self?.onEvent?(ended)
             }
 
@@ -1256,6 +1282,46 @@ class MPVPlayerController: PlaybackEngine {
         }
     }
 
+    /// What mpv decodes and hands to the screen and speakers.
+    func fetchPlaybackFacts(_ completion: @escaping (PlaybackFacts) -> Void) {
+        perform { [weak self] _ in
+            guard let self else { return }
+            let facts = self.collectPlaybackFacts()
+            DispatchQueue.main.async { completion(facts) }
+        }
+    }
+
+    /// apiQueue only.
+    private func collectPlaybackFacts() -> PlaybackFacts {
+        var facts = PlaybackFacts()
+        facts.videoCodec = PlaybackFormat.codec(getPropertyString("video-format"))
+        facts.videoProfile = getPropertyString("current-tracks/video/codec-profile")
+        facts.width = getPropertyAsInt("video-params/w")
+        facts.height = getPropertyAsInt("video-params/h")
+        facts.frameRate = getPropertyDouble("container-fps") ?? getPropertyDouble("estimated-vf-fps")
+        facts.videoBitrate = getPropertyDouble("video-bitrate")
+        if facts.width != nil {
+            var range = VideoDynamicRange(transfer: getPropertyString("video-params/gamma")) ?? .sdr
+            if let profile = getPropertyString("current-tracks/video/dolby-vision-profile"), !profile.isEmpty {
+                range = .dolbyVision
+                facts.dolbyVisionProfile = profile
+            }
+            facts.range = range
+            if range.isHDR, let target = VideoDynamicRange(transfer: getPropertyString("video-target-params/gamma")) {
+                facts.display = target.isHDR ? String(localized: "Shown in HDR by MPV") : String(localized: "Shown in SDR by MPV")
+            }
+        }
+        facts.audioCodec = PlaybackFormat.codec(getPropertyString("audio-codec-name"))
+        facts.audioChannels = getPropertyAsInt("audio-params/channel-count")
+        let profile = getPropertyString("current-tracks/audio/codec-profile")?.lowercased() ?? ""
+        if profile.contains("atmos") { facts.audioObjects = "Atmos" } else if profile.contains("dts:x") { facts.audioObjects = "DTS:X" }
+        if let channels = getPropertyAsInt("audio-out-params/channel-count"), channels > 0, let layout = PlaybackFormat.layout(channels) {
+            facts.audioDelivery = channels < facts.audioChannels ?? 0
+                ? String(localized: "Mixed down to \(layout)") : String(localized: "Decoded to \(layout) PCM")
+        }
+        return facts
+    }
+
     /// apiQueue only. Per-file values are re-read for 2 s after the file or its tracks
     /// change, while the video or audio codec is unknown, and every 5 s; the rest on
     /// every call.
@@ -1398,6 +1464,12 @@ class MPVPlayerController: PlaybackEngine {
     /// Bold subtitle text.
     func setSubtitleBold(_ bold: Bool) {
         setProperty("sub-bold", value: bold)
+    }
+
+    func raiseSubtitles(above points: CGFloat) {
+        // In 720ths of the picture's height; 22 is mpv's own.
+        let height = max(1, videoView?.bounds.height ?? 0)
+        setString("sub-margin-y", "\(max(22, Int(points / height * 720)))")
     }
 
     /// Vertical subtitle position (`sub-pos`: 0 = top, 100 = bottom, up to 150).

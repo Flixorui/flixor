@@ -1603,6 +1603,8 @@ class TVDetailsViewModel: ObservableObject {
                 await loadPlexSeasons(showKey: showKey, keepSelection: keepSelection)
                 return
             }
+            // From here on, a copy found on another server lists the seasons again.
+            isLoadingSeasons = false
             let kept = keepSelection ? selectedSeasonKey.flatMap { key in ss.contains { $0.id == key } ? key : nil } : nil
             await MainActor.run {
                 self.seasons = ss

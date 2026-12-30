@@ -168,6 +168,7 @@ struct RootView: View {
             await sessionManager.restoreSession()
             // The active profile is known now; load its accent/background.
             AppearanceStore.shared.reload()
+            await TMDBConfiguration.apply()
             isInitializing = false
         }
     }
@@ -438,6 +439,16 @@ struct MainView: View {
                     .ignoresSafeArea(edges: .top)
                     .zIndex(4)
             }
+
+            // The Ask Flixor button on Details.
+            Color.clear.frame(width: 0, height: 0)
+                .onReceive(NotificationCenter.default.publisher(for: .openAskFlixor)) { _ in
+                    guard canAsk else { return }
+                    withAnimation(DS.Motion.standard) {
+                        askWindow.isOpen = true
+                        askWindow.isMinimised = false
+                    }
+                }
 
             // Ask Flixor (AI): launcher, floating or docked chat window, minimised pill.
             if canAsk {

@@ -328,6 +328,11 @@ extension UserDefaults {
         static let showWatchlist = "showWatchlist"
         static let showCollectionRows = "showCollectionRows"
         static let hiddenCollectionKeys = "hiddenCollectionKeys"
+        static let showOnDeckRow = "showOnDeckRow"
+        static let showTrailerButton = "showTrailerButton"
+        static let showQualityBadges = "showQualityBadges"
+        static let continueWatchingShowsProgress = "continueWatchingShowsProgress"
+        static let ambientBackground = "ambientBackground"
         static let posterSize = "posterSize"
         static let showPosterTitles = "showPosterTitles"
         static let showLibraryTitles = "showLibraryTitles"
@@ -388,6 +393,31 @@ extension UserDefaults {
     var showCollectionRows: Bool {
         get { object(forKey: profileKey(HomeKeys.showCollectionRows)) as? Bool ?? true }
         set { set(newValue, forKey: profileKey(HomeKeys.showCollectionRows)) }
+    }
+
+    var showOnDeckRow: Bool {
+        get { object(forKey: profileKey(HomeKeys.showOnDeckRow)) as? Bool ?? true }
+        set { set(newValue, forKey: profileKey(HomeKeys.showOnDeckRow)) }
+    }
+
+    var showTrailerButton: Bool {
+        get { object(forKey: profileKey(HomeKeys.showTrailerButton)) as? Bool ?? true }
+        set { set(newValue, forKey: profileKey(HomeKeys.showTrailerButton)) }
+    }
+
+    var showQualityBadges: Bool {
+        get { object(forKey: profileKey(HomeKeys.showQualityBadges)) as? Bool ?? true }
+        set { set(newValue, forKey: profileKey(HomeKeys.showQualityBadges)) }
+    }
+
+    var continueWatchingShowsProgress: Bool {
+        get { object(forKey: profileKey(HomeKeys.continueWatchingShowsProgress)) as? Bool ?? true }
+        set { set(newValue, forKey: profileKey(HomeKeys.continueWatchingShowsProgress)) }
+    }
+
+    var ambientBackground: Bool {
+        get { object(forKey: profileKey(HomeKeys.ambientBackground)) as? Bool ?? true }
+        set { set(newValue, forKey: profileKey(HomeKeys.ambientBackground)) }
     }
 
     var hiddenCollectionKeys: [String] {

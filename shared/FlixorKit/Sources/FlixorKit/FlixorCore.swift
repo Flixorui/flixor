@@ -20,7 +20,7 @@ public struct FlixorCoreConfig {
     public var deviceName: String
 
     // API keys
-    public let tmdbApiKey: String
+    public var tmdbApiKey: String
     public let traktClientId: String
     public let traktClientSecret: String
 
@@ -943,10 +943,11 @@ public class FlixorCore: ObservableObject {
         await cache.invalidatePattern("trakt:*")
     }
 
-    /// Update TMDB language at runtime without resetting Plex/Trakt sessions.
-    public func updateTMDBLanguage(_ language: String) async {
+    /// Update the TMDB language (and API key) at runtime without resetting Plex/Trakt sessions.
+    public func updateTMDBLanguage(_ language: String, apiKey: String? = nil) async {
         guard var config else { return }
         config.language = language
+        if let apiKey { config.tmdbApiKey = apiKey }
         self.config = config
         _tmdb = TMDBService(apiKey: config.tmdbApiKey, cache: cache, language: language)
         await clearTmdbCache()

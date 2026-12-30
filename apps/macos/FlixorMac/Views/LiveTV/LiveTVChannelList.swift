@@ -22,26 +22,29 @@ struct LiveTVChannelGrid: View {
 
     var body: some View {
         let channels = store.filteredChannels
-        ScrollView {
-            VStack(alignment: .leading, spacing: DS.Space.s20) {
-                header(count: channels.count)
-                if channels.isEmpty {
-                    Text(emptyText)
-                        .flixorFont(.body).foregroundStyle(theme.textSecondary)
-                        .frame(maxWidth: .infinity, minHeight: 240)
-                } else {
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: DS.Space.s28) {
-                        ForEach(channels) { channel in
-                            LiveTVChannelCard(channel: channel, onPlay: { onPlay(channel) }, onDetails: { details = channel })
-                                .onAppear { store.noteGuideVisible(channel.id) }
-                                .onDisappear { store.noteGuideHidden(channel.id) }
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: DS.Space.s20) {
+                    header(count: channels.count)
+                    if channels.isEmpty {
+                        Text(store.emptyMessage)
+                            .flixorFont(.body).foregroundStyle(theme.textSecondary)
+                            .frame(maxWidth: .infinity, minHeight: 240)
+                    } else {
+                        LazyVGrid(columns: columns, alignment: .leading, spacing: DS.Space.s28) {
+                            ForEach(channels) { channel in
+                                LiveTVChannelCard(channel: channel, onPlay: { onPlay(channel) }, onDetails: { details = channel })
+                                    .onAppear { store.noteGuideVisible(channel.id) }
+                                    .onDisappear { store.noteGuideHidden(channel.id) }
+                            }
                         }
                     }
                 }
+                .padding(.horizontal, DS.Space.s32)
+                .padding(.top, DS.Space.s12)
+                .padding(.bottom, DS.Space.s48)
             }
-            .padding(.horizontal, DS.Space.s32)
-            .padding(.top, DS.Space.s12)
-            .padding(.bottom, DS.Space.s48)
+            .revealsLiveTVChannel(proxy)
         }
         .sheet(item: $details) { channel in
             LiveTVChannelDetails(channel: channel) { details = nil }
@@ -102,13 +105,51 @@ struct LiveTVChannelGrid: View {
         return parts.joined(separator: " · ")
     }
 
-    private var emptyText: String {
-        if !store.query.isEmpty { return "No channels match “\(store.query)”." }
-        switch store.section {
+}
+
+extension LiveTVStore {
+    /// Why the grid or the guide shows no channels.
+    var emptyMessage: String {
+        if !query.isEmpty { return "No channels match “\(query)”." }
+        switch section {
         case .favorites: return "No favorites yet. Hover a channel and click the star, or press F while watching."
         case .recent: return "Channels you watch show up here."
         case .channels: return "No channels in this category."
         }
+    }
+}
+
+extension View {
+    /// Scrolls to the channel "Show in Guide" or "Show in Channels" was used on, once this view is laid out.
+    func revealsLiveTVChannel(_ proxy: ScrollViewProxy) -> some View {
+        task {
+            guard let channel = LiveTVStore.shared.revealed else { return }
+            LiveTVStore.shared.revealed = nil
+            // Twice: a lazy list only knows its row heights near the target after the first jump.
+            for _ in 0..<2 {
+                try? await Task.sleep(nanoseconds: 60_000_000)
+                proxy.scrollTo(channel.id, anchor: .center)
+            }
+        }
+    }
+}
+
+/// What can be done with a channel, from its card or its guide row.
+struct LiveTVChannelMenu: View {
+    @ObservedObject private var store = LiveTVStore.shared
+    let channel: LiveChannel
+    let onPlay: () -> Void
+    let onDetails: () -> Void
+
+    var body: some View {
+        Button("Watch", action: onPlay)
+        Button(store.isFavorite(channel) ? "Remove from Favorites" : "Add to Favorites") { store.toggleFavorite(channel) }
+        Button(store.screen == .guide ? "Show in Channels" : "Show in Guide") {
+            store.revealed = channel
+            store.screen = store.screen == .guide ? .channels : .guide
+        }
+        Divider()
+        Button("Channel details", action: onDetails)
     }
 }
 
@@ -209,13 +250,7 @@ struct LiveTVChannelCard: View {
         }
         .buttonStyle(.plain)
         .onHover { h in withAnimation(DS.Motion.standard) { hovering = h } }
-        .contextMenu {
-            Button("Watch") { onPlay() }
-            Button(store.isFavorite(channel) ? "Remove from Favorites" : "Add to Favorites") { store.toggleFavorite(channel) }
-            Button("Show in Guide") { store.screen = .guide }
-            Divider()
-            Button("Channel details") { onDetails() }
-        }
+        .contextMenu { LiveTVChannelMenu(channel: channel, onPlay: onPlay, onDetails: onDetails) }
     }
 }
 

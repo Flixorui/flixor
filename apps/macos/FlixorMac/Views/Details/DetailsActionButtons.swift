@@ -17,7 +17,7 @@ extension DetailsHeroSection {
                 if let parentKey = vm.parentShowKey {
                     Button(action: {
                         let showItem = MediaItem(
-                            id: "plex:\(parentKey)",
+                            id: PlexRef.prefixed(parentKey),
                             title: vm.title,
                             type: "show",
                             thumb: nil,
@@ -67,7 +67,7 @@ extension DetailsHeroSection {
                         HStack(spacing: DS.Space.s8) {
                             Image(systemName: "play.fill")
                                 .font(.flixorIcon(DS.Icon.md, weight: .semibold))
-                            Text("Play")
+                            Text(playTitle)
                                 .font(.flixor(.headline, weight: .semibold))
                         }
                         .foregroundStyle(hasResolvedPlexSource ? .black : .gray)
@@ -78,6 +78,10 @@ extension DetailsHeroSection {
                     }
                     .buttonStyle(.plain)
                     .disabled(!hasResolvedPlexSource)
+
+                    if vm.offersCopies {
+                        circleButton("server.rack", label: "Play From", help: "Play From… (or hold Option when pressing Play)", action: onChooseCopy)
+                    }
                 }
 
                 if showsStremioButton {
@@ -97,6 +101,10 @@ extension DetailsHeroSection {
                     .buttonStyle(.plain)
 
                     StremioChooseSourceButton(action: onChooseStremioSource)
+                }
+
+                if let trailer = buttonTrailer {
+                    circleButton("film", label: "Trailer") { selectedTrailer = trailer }
                 }
 
                 // View Show button for episodes
@@ -151,10 +159,29 @@ extension DetailsHeroSection {
                     DetailsDownloadSlot(request: download)
                 }
 
+                if offersAsk {
+                    circleButton("sparkles", label: "Ask Flixor") {
+                        NotificationCenter.default.post(name: .openAskFlixor, object: nil)
+                    }
+                }
+
                 // Watched, Trakt rating and download
                 DetailsMoreActionsButton(model: titleActions, title: vm.title, download: downloadRequest)
             }
         }
+    }
+
+    private func circleButton(_ symbol: String, label: LocalizedStringKey, help: LocalizedStringKey? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.flixorIcon(DS.Icon.lg, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .background(Color.white.opacity(DS.Opacity.selected), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help ?? label)
+        .accessibilityLabel(label)
     }
 
     /// Movies and episodes with a Plex source can be downloaded (not shows or seasons).
@@ -190,19 +217,13 @@ extension DetailsHeroSection {
 
 // Shared by the hero action row and the floating header.
 extension DetailsViewModel {
-    /// Plex rating key from either plexRatingKey or playableId ("plex:12345").
+    /// Scoped Plex rating key from either plexRatingKey or playableId ("plex:12345").
     var heroPlexRatingKey: String? {
-        if let rk = plexRatingKey {
-            return rk
-        }
-        if let playableId, playableId.hasPrefix("plex:") {
-            return String(playableId.dropFirst(5))
-        }
-        return nil
+        plexRatingKey ?? playableId.flatMap { PlexRef.scopedKey(of: $0) }
     }
 
     var heroWatchlistCanonicalId: String? {
-        if let playable = playableId, playable.hasPrefix("plex:") { return playable }
+        if let playable = playableId, PlexRef.isPlex(playable) { return playable }
         if let tmdb = tmdbId {
             let prefix = (mediaKind == "tv") ? "tmdb:tv:" : "tmdb:movie:"
             return prefix + tmdb

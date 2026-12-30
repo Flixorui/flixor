@@ -254,7 +254,7 @@ class TraktScrobbler: ObservableObject {
     /// Fetch TMDB/IMDB IDs from Plex metadata
     private func fetchTraktIds(for item: MediaItem) async -> TraktScrobbleIds? {
         // Try to get full metadata with GUIDs
-        let ratingKey = item.id.replacingOccurrences(of: "plex:", with: "")
+        let ratingKey = PlexRef.scopedKey(item.id)
 
         do {
             // Fetch full metadata from Plex

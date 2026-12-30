@@ -10,8 +10,10 @@ import Foundation
 let STREMIO_DEFAULT_OPEN_SUBTITLES_URL = "https://opensubtitles-v3.strem.io/manifest.json"
 let STREMIO_DEFAULT_OPEN_SUBTITLES_ID = "org.stremio.opensubtitlesv3"
 
+/// Also takes the `stremio://` links addon pages give for their Install button.
 func normalizeStremioManifestURL(_ url: String) -> String {
     let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        .replacingOccurrences(of: "stremio://", with: "https://", options: [.anchored, .caseInsensitive])
     guard !trimmed.isEmpty else { return "" }
     if trimmed.lowercased().hasSuffix("manifest.json") {
         return trimmed

@@ -16,7 +16,8 @@ struct OverseerrSettingsView: View {
     @State private var isTesting: Bool = false
     @State private var isSaved: Bool = false
     @State private var testResult: OverseerrConnectionResult?
-
+    /// The user asked for the test (the page also checks once when it opens).
+    @State private var hasTested = false
 
     // Computed properties for convenience
     private var isEnabled: Bool { profileSettings.overseerrEnabled }
@@ -63,6 +64,10 @@ struct OverseerrSettingsView: View {
                 let info = statusInfo
                 SettingsStatusRow(info.state, title: info.title, subtitle: info.description) {
                     if isPlexSignedIn {
+                        if isTesting { ProgressView().controlSize(.small) }
+                        Button(hasTested && testResult?.valid == true ? "Connection Works" : "Test Connection", action: testPlexSession)
+                            .buttonStyle(.settingsSecondary)
+                            .disabled(isTesting)
                         Button("Sign Out", action: handleSignOut)
                             .buttonStyle(.settingsDestructive)
                     }
@@ -235,6 +240,20 @@ struct OverseerrSettingsView: View {
 
                 isTesting = false
             }
+        }
+    }
+
+    /// Checks the saved Plex sign-in still works; the status row shows the answer.
+    private func testPlexSession() {
+        isTesting = true
+        Task {
+            let result = await OverseerrService.shared.validatePlexSession(
+                url: profileSettings.overseerrUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            if result.valid, let name = result.username { defaults.overseerrPlexUsername = name }
+            testResult = result
+            hasTested = true
+            isTesting = false
         }
     }
 

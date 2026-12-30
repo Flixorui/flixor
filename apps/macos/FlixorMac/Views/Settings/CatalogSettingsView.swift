@@ -15,8 +15,8 @@ struct CatalogSettingsView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
 
-    private var enabledLibraryKeys: Set<String> {
-        Set(profileSettings.enabledLibraryKeys)
+    private var filter: PlexLibraryFilter {
+        PlexLibraryFilter(enabledKeys: profileSettings.enabledLibraryKeys)
     }
 
     var body: some View {
@@ -32,6 +32,9 @@ struct CatalogSettingsView: View {
             }
         }
         .task { await loadLibraries() }
+        .onReceive(FlixorCore.shared.plexPool.$generation.dropFirst().debounce(for: .milliseconds(400), scheduler: RunLoop.main)) { _ in
+            Task { await loadLibraries() }
+        }
     }
 
     private var loadingSection: some View {
@@ -107,7 +110,7 @@ struct CatalogSettingsView: View {
     }
 
     private func libraryRow(_ library: PlexLibrary, showDivider: Bool) -> some View {
-        let isEnabled = enabledLibraryKeys.isEmpty || enabledLibraryKeys.contains(library.key)
+        let isEnabled = filter.shows(library.key)
 
         return SettingsRow(
             icon: libraryIcon(for: library.type),
@@ -144,29 +147,12 @@ struct CatalogSettingsView: View {
     }
 
     private func toggleLibrary(_ key: String, enabled: Bool) {
-        var keys = enabledLibraryKeys
-
-        if enabled {
-            if !keys.isEmpty {
-                keys.insert(key)
-            }
-        } else {
-            if keys.isEmpty {
-                keys = Set(libraries.map { $0.key })
-            }
-            keys.remove(key)
-        }
-
-        if keys.count == libraries.count {
-            profileSettings.enabledLibraryKeys = []
-        } else {
-            profileSettings.enabledLibraryKeys = keys.sorted()
-        }
+        profileSettings.enabledLibraryKeys = filter.storing(key, on: enabled, all: libraries.map(\.key))
     }
 
     @MainActor
     private func loadLibraries() async {
-        isLoading = true
+        isLoading = libraries.isEmpty
         errorMessage = nil
 
         do {

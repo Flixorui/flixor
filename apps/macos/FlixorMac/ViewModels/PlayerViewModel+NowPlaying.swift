@@ -15,8 +15,9 @@ extension PlayerViewModel {
     func setupNowPlayingInfo() {
         var nowPlayingInfo = [String: Any]()
 
-        // Title
         nowPlayingInfo[MPMediaItemPropertyTitle] = item.title
+        nowPlayingInfo[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.video.rawValue
+        nowPlayingInfo[MPMediaItemPropertyMediaType] = (item.type == "episode" ? MPMediaType.tvShow : .movie).rawValue
 
         // Show/Series info
         if let grandparentTitle = item.grandparentTitle {
@@ -57,6 +58,7 @@ extension PlayerViewModel {
             return
         }
 
+        let id = item.id
         Task {
             do {
                 let (data, _) = try await URLSession.shared.data(from: imageURL)
@@ -64,6 +66,7 @@ extension PlayerViewModel {
                     let artwork = MPMediaItemArtwork(boundsSize: nsImage.size) { _ in nsImage }
 
                     await MainActor.run {
+                        guard id == item.id, !remoteCommandTargets.isEmpty else { return }
                         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
                         info[MPMediaItemPropertyArtwork] = artwork
                         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
@@ -139,6 +142,18 @@ extension PlayerViewModel {
             vm.playNext()
             return true
         }
+        add(center.previousTrackCommand) { vm, _ in
+            // As everywhere: back to the start first, then to the one before.
+            if vm.currentTime > 10 || !vm.hasPreviousEpisode { vm.seek(to: 0) } else { vm.playPrevious() }
+            return true
+        }
+        updateRemoteCommands()
+    }
+
+    /// Next is only offered when there is one.
+    func updateRemoteCommands() {
+        guard !remoteCommandTargets.isEmpty else { return }
+        MPRemoteCommandCenter.shared().nextTrackCommand.isEnabled = nextEpisode != nil
     }
 
     private func unregisterRemoteCommands() {

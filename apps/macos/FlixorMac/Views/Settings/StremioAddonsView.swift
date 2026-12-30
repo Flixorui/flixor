@@ -18,6 +18,8 @@ struct StremioAddonsView: View {
     @State private var isInstalling = false
     @State private var lastInstallError: String?
     @State private var alertMessage: String?
+    /// The addon whose configure page was opened: its new link replaces it.
+    @State private var configuring: StremioAddonSummary?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -48,6 +50,15 @@ struct StremioAddonsView: View {
                     SettingsSectionHeader(title: "Install")
                     SettingsGroupCard {
                         VStack(alignment: .leading, spacing: DS.Space.s12) {
+                            if let configuring {
+                                HStack(alignment: .firstTextBaseline) {
+                                    Label("Save your choices on the \(configuring.name) page, copy the install link it gives you and paste it here. It replaces the installed one.", systemImage: "arrow.triangle.2.circlepath")
+                                        .font(.flixor(.footnote))
+                                    Spacer()
+                                    Button("Cancel") { self.configuring = nil }
+                                        .controlSize(.small)
+                                }
+                            }
                             TextField("https://example.com/manifest.json", text: $manifestURL)
                                 .textFieldStyle(.plain)
                                 .padding(DS.Space.s10)
@@ -55,11 +66,11 @@ struct StremioAddonsView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: DS.Radius.r8, style: .continuous))
 
                             HStack {
-                                Text("Paste a Stremio addon manifest URL. OpenSubtitles is installed automatically the first time Stremio is enabled.")
+                                Text("Paste an addon's manifest URL or stremio:// link. OpenSubtitles is installed automatically the first time Stremio is enabled.")
                                     .font(.flixor(.caption))
                                     .foregroundStyle(.secondary)
                                 Spacer()
-                                Button(isInstalling ? "Installing..." : "Install Addon") {
+                                Button(isInstalling ? "Installing..." : configuring == nil ? "Install Addon" : "Update Addon") {
                                     Task { await installAddon() }
                                 }
                                 .buttonStyle(.borderedProminent)
@@ -136,8 +147,9 @@ struct StremioAddonsView: View {
                 VStack(alignment: .leading, spacing: DS.Space.s4) {
                     Text(addon.name)
                         .font(.flixor(.body, weight: .semibold))
-                    if let manifestURL = addon.manifestURL, !manifestURL.isEmpty {
-                        Text(manifestURL)
+                    // The whole address can hold an account key.
+                    if let host = addon.manifestURL.flatMap(URL.init(string:))?.host {
+                        Text(host)
                             .font(.flixor(.caption, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -214,18 +226,22 @@ struct StremioAddonsView: View {
         }
 
         do {
-            _ = try await StremioService.shared.installAddon(from: trimmed)
+            let manifest = try await StremioService.shared.installAddon(from: trimmed, replacing: configuring?.installationId)
             await MainActor.run {
                 manifestURL = ""
-                alertMessage = String(localized: "Addon installed successfully.")
+                if let old = configuring, old.addonId == manifest.id {
+                    configuring = nil
+                    alertMessage = String(localized: "Updated \(manifest.name) with its new configuration.")
+                } else {
+                    alertMessage = String(localized: "Installed \(manifest.name).")
+                }
+                // Installing an addon is the point at which Stremio is in use.
+                if !profileSettings.stremioPlaybackEnabled { profileSettings.stremioPlaybackEnabled = true }
             }
             await refresh()
         } catch {
+            // StremioService has logged it.
             let message = error.localizedDescription
-            AppLogger.shared.error("[Stremio] Addon install failed from settings", data: [
-                "manifestUrl": trimmed,
-                "error": message,
-            ])
             await MainActor.run {
                 lastInstallError = message
                 alertMessage = message
@@ -239,6 +255,7 @@ struct StremioAddonsView: View {
 
     private func removeAddon(_ addon: StremioAddonSummary) async {
         await StremioService.shared.removeAddon(installationId: addon.installationId)
+        if configuring?.id == addon.id { configuring = nil }
         await refresh()
     }
 
@@ -248,6 +265,7 @@ struct StremioAddonsView: View {
         }
         await MainActor.run {
             _ = NSWorkspace.shared.open(url)
+            configuring = addon
         }
     }
 

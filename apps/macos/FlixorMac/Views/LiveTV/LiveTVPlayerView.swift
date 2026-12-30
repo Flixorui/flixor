@@ -37,6 +37,7 @@ struct LiveTVPlayerView: View {
             Color.black
             if let controller = player.controller {
                 MPVVideoViewWrapper(engine: controller, isPiPActive: $isPiPActive, mpvPiPViewController: $mpvPiPViewController)
+                    .id(ObjectIdentifier(controller))
                     .onTapGesture(count: 2) { toggleFullScreen() }
                     .onTapGesture { panel != .none ? (panel = .none) : toggleOverlay() }
             }
@@ -62,11 +63,12 @@ struct LiveTVPlayerView: View {
                 .allowsHitTesting(false)
             }
 
-            if case .failed(let message) = player.state { errorView(message) }
-
             if overlayVisible || player.state != .playing || panel != .none {
                 overlay.transition(.opacity)
             }
+
+            // Above the controls, whose shade would dim its buttons.
+            if case .failed(let message) = player.state { errorView(message) }
 
             panelView
 
@@ -91,6 +93,7 @@ struct LiveTVPlayerView: View {
             if let playing = store.playing, !zapList.contains(playing) { zapList.insert(playing, at: 0) }
             LiveTVKeyRouter.shared.player = { event in handleKey(event) }
             PlaybackCommandState.shared.isPlayerActive = true
+            requestGuide()
             showOverlay()
         }
         .onDisappear {
@@ -101,7 +104,7 @@ struct LiveTVPlayerView: View {
             hideTask?.cancel()
             NSCursor.setHiddenUntilMouseMoves(false)
         }
-        .onChange(of: store.playing) { _ in showOverlay() }
+        .onChange(of: store.playing) { _ in requestGuide(); showOverlay() }
         .onReceive(NotificationCenter.default.publisher(for: .togglePlayPause)) { _ in player.togglePause() }
         .onReceive(NotificationCenter.default.publisher(for: .togglePictureInPicture)) { _ in togglePiP() }
         .onReceive(NotificationCenter.default.publisher(for: .mpvPiPDidClose)) { _ in isPiPActive = false; showOverlay() }
@@ -215,6 +218,14 @@ struct LiveTVPlayerView: View {
 
             Spacer()
 
+            if let channel {
+                let favorite = store.isFavorite(channel)
+                LiveTVPlayerIconButton(help: favorite ? "Remove from Favorites (F)" : "Add to Favorites (F)") { store.toggleFavorite(channel) } icon: {
+                    Image(systemName: favorite ? "star.fill" : "star").font(.flixorIcon(DS.Icon.lg, weight: .medium))
+                        .foregroundStyle(favorite ? theme.warning : .white)
+                }
+                .accessibilityAddTraits(favorite ? .isSelected : [])
+            }
             if let label = player.sourceIndexLabel {
                 LiveTVPlayerIconButton(help: "Source (\(player.pinnedSourceId == nil ? "Auto" : "Pinned"), \(label))") { toggle(.sources) } icon: {
                     Image(systemName: "antenna.radiowaves.left.and.right").font(.flixorIcon(DS.Icon.lg, weight: .medium))
@@ -337,8 +348,15 @@ struct LiveTVPlayerView: View {
             Image(systemName: "antenna.radiowaves.left.and.right.slash").font(.flixorIcon(DS.Icon.xxl, weight: .light))
             Text("Can't play this channel").flixorFont(.title3, weight: .bold)
             Text(message).flixorFont(.callout).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center).frame(maxWidth: 420)
+            if player.offersMPV {
+                Text("AetherEngine can’t play this channel on this version of macOS. MPV, Flixor’s second player, may be able to.")
+                    .flixorFont(.callout).multilineTextAlignment(.center).frame(maxWidth: 420)
+            }
             HStack(spacing: DS.Space.s10) {
+                if player.offersMPV { LiveTVPillButton(title: "Play with MPV") { player.playWithMPV() } }
                 LiveTVPillButton(title: "Try again", prominent: true) { player.retry() }.keyboardShortcut(.defaultAction)
+                // A pinned source that fails stays pinned: offer Auto again.
+                if player.pinnedSourceId != nil { LiveTVPillButton(title: "Use Auto") { player.selectSource(nil) } }
                 LiveTVPillButton(title: "Back") { close() }
             }
         }
@@ -350,6 +368,11 @@ struct LiveTVPlayerView: View {
     // MARK: Actions
 
     private func toggle(_ p: Panel) { panel = panel == p ? .none : p; showOverlay() }
+
+    /// Now and next for the channel on screen, also when it was reached by switching.
+    private func requestGuide() {
+        if let channel { store.requestGuide(for: [channel.id]) }
+    }
 
     private func close() {
         MPVPiPWindowManager.shared.exitPiP()

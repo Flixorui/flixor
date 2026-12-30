@@ -143,8 +143,19 @@ final class StremioSourcesViewModel: ObservableObject {
         return matcher
     }
 
+    /// An addon's or a stream's address often carries an account key: text for the screen keeps the host only.
+    nonisolated static func withoutAddresses(_ text: String) -> String {
+        text.replacingOccurrences(of: #"[a-z][a-z0-9+.-]*:(?:\\?/){2}(?:[^\s/?#"'<>]*@)?([^\s/\\?#"'<>:]*)[^\s"'<>]*"#, with: "$1",
+                                  options: [.regularExpression, .caseInsensitive])
+    }
+
     /// Shows `results` minus the ones for another title.
     private func applyResults(_ results: [StremioAddonStreamResult]) {
+        let results = results.map { result in
+            guard let error = result.error else { return result }
+            return StremioAddonStreamResult(addonId: result.addonId, addonName: result.addonName, installationId: result.installationId,
+                                            streams: result.streams, error: Self.withoutAddresses(error))
+        }
         rawResults = results
         let split = titleMatcher?.split(results) ?? (kept: results, hidden: [])
         if groupedResults != split.kept { groupedResults = split.kept }

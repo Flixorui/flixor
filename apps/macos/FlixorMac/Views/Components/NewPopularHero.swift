@@ -11,8 +11,6 @@ struct NewPopularHero: View {
     let data: HeroData
     var onPlay: (() -> Void)?
     var onMoreInfo: (() -> Void)?
-    var onMyList: (() -> Void)?
-    var isInMyList: Bool = false
 
     @State private var isHovered = false
 
@@ -148,22 +146,18 @@ struct NewPopularHero: View {
                     .buttonStyle(.plain)
 
                     // My List Button
-                    Button(action: {
-                        onMyList?()
-                    }) {
-                        HStack(spacing: DS.Space.s8) {
-                            Image(systemName: isInMyList ? "checkmark" : "plus")
-                                .font(.title3)
-                            Text("My List")
-                                .font(.headline)
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, DS.Space.s24)
-                        .padding(.vertical, DS.Space.s14)
-                        .background(Color.white.opacity(0.25))
-                        .cornerRadius(DS.Radius.r6)
-                    }
-                    .buttonStyle(.plain)
+                    WatchlistButton(
+                        canonicalId: data.id,
+                        mediaType: data.mediaType == "tv" ? .show : .movie,
+                        plexRatingKey: nil,
+                        plexGuid: nil,
+                        tmdbId: data.id.split(separator: ":").last.map(String.init),
+                        imdbId: nil,
+                        title: data.title,
+                        year: data.year.flatMap { Int($0) },
+                        posterURL: data.posterURL?.absoluteString,
+                        style: .circle
+                    )
 
                     // Trailer Button (if available)
                     if let ytKey = data.ytKey {
@@ -235,8 +229,7 @@ struct NewPopularHero: View {
             mediaType: "movie"
         ),
         onPlay: { print("Play") },
-        onMoreInfo: { print("More Info") },
-        onMyList: { print("My List") }
+        onMoreInfo: { print("More Info") }
     )
     .frame(height: 700)
     .background(Color.black)

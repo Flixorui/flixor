@@ -7,6 +7,7 @@
 //  updates optimistically and a toast reports the result.
 //
 
+import FlixorKit
 import SwiftUI
 
 extension HomeViewModel {
@@ -76,8 +77,16 @@ extension HomeViewModel {
             dismissals[TraktContinueWatchingService.rowKey(for: item)] = Date().timeIntervalSince1970
             UserDefaults.standard.continueWatchingTraktDismissals = dismissals
         }
-        continueWatchingPendingRemovalIds.remove(item.id)
         endContinueWatchingAction(item)
+        if result.isSuccess, action == .markWatched, FlixorCore.shared.plexPool.active.count > 1 {
+            // A refresh must not bring the card back from a server that has not been told yet.
+            Task {
+                await FlixorCore.shared.plexWatchSync.settle()
+                continueWatchingPendingRemovalIds.remove(item.id)
+            }
+        } else {
+            continueWatchingPendingRemovalIds.remove(item.id)
+        }
 
         if !result.isSuccess && !result.isPartialSuccess,
            !continueWatchingItems.contains(where: { $0.id == item.id }) {

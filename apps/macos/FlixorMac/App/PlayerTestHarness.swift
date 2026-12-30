@@ -55,10 +55,13 @@ final class PlayerTestHarness {
         NSApp.windows.forEach { $0.orderOut(nil) }
 
         if let name = defaults.string(forKey: "testPlexServer"), await !usePlexServer(name) { say("no such plex server"); exit(2) }
+        if let ports = defaults.string(forKey: "testStandins") { await useStandIns(ports.split(separator: ",").map(String.init)) }
         if target == "bifs" { await listPreviewIndexes(); exit(0) }
         if target == "plexlist" { await listPlex(); exit(0) }
+        if target == "plexmerge" { await PlexServersTest.run(); exit(0) }
         if target == "moved" { checkMovedSettings(); exit(0) }
         if target == "settings" { return await showSettings() }
+        if target.hasPrefix("page:") { return await showPage(String(target.dropFirst(5))) }
         if target.hasPrefix("live:") { return await playLive(String(target.dropFirst(5))) }
         guard let destination = await destination(for: target) else { say("no such item"); exit(2) }
         let size = defaults.string(forKey: "testSize")?.split(separator: "x").compactMap { Double($0) } ?? [480, 270]
@@ -102,6 +105,21 @@ final class PlayerTestHarness {
             }
         }
         return false
+    }
+
+    /// The stand-in servers of apps/tvos/scripts/plex-standin.py instead of the account's, in memory only.
+    private func useStandIns(_ ports: [String]) async {
+        // The app's own start brings the account's servers once.
+        for _ in 0..<60 where FlixorCore.shared.plexPool.active.isEmpty { try? await Task.sleep(nanoseconds: 100_000_000) }
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        FlixorCore.shared.debugUsePlexServers(zip(["alpha", "beta"], ports).map { name, port in
+            PlexServerResource(
+                id: "standin-\(name)", name: "Stand-in \(name)", owned: name == "alpha", accessToken: "standin-token-\(name)",
+                publicAddress: "127.0.0.1", presence: true,
+                connections: [PlexConnectionResource(uri: "http://127.0.0.1:\(port)", protocol: "http", local: true, relay: false, IPv6: false)])
+        })
+        for _ in 0..<100 where FlixorCore.shared.plexPool.active.count != ports.count { try? await Task.sleep(nanoseconds: 100_000_000) }
+        say("stand-ins \(FlixorCore.shared.plexPool.active.count)")
     }
 
     /// Keys and formats of the library's titles, to pick test material from.
@@ -196,6 +214,8 @@ final class PlayerTestHarness {
             case "started": say("live started after \(await started(number).map { String(format: "%.1f", $0) } ?? "never")")
             case "pause": player.togglePause()
             case "golive": player.goLive()
+            case "mpv": say("live offers MPV \(player.offersMPV) failure=\(player.controller?.lastFailure.map { "\($0.isFormat) \($0.message)" } ?? "-")"); player.playWithMPV()
+            case "snap": snap(value); continue
             case "source": player.selectSource(value == "auto" ? nil : value)
             case "retry": player.retry()
             case "audio": player.selectAudio(Int(number))
@@ -280,7 +300,7 @@ final class PlayerTestHarness {
             let after = "\(store.playerBackend) hw=\(store.hardwareDecoding) hdr=\(store.hdrEnabled) buffer=\(store.bufferSize) quiet=\(store.raiseQuietAudio)"
             store.set("MPV", forKey: "playerBackend")
             store.movePlayerSettingsToAether()
-            say("moved \(name): \(after); hidden switch later: \(store.playerBackend)")
+            say("moved \(name): \(after); MPV chosen later: \(store.playerBackend)")
             store.removePersistentDomain(forName: suite)
         }
     }
@@ -294,7 +314,53 @@ final class PlayerTestHarness {
         window.orderBack(nil)
         self.window = window
         say("opened window=\(window.windowNumber)")
-        try? await Task.sleep(nanoseconds: 5_000_000_000)
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        snap("settings")
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        exit(0)
+    }
+
+    /// A whole page with the account's own data, behind every other window: home, new, search, details:<id>,
+    /// appearance, rows, detailsettings. Commands: wait, scroll:<points from the top>, click:<x>/<y>, find:<text>, snap:<name>.
+    private func showPage(_ page: String) async {
+        for _ in 0..<60 where FlixorCore.shared.plexPool.active.isEmpty { try? await Task.sleep(nanoseconds: 100_000_000) }
+        let size = UserDefaults.standard.string(forKey: "testSize")?.split(separator: "x").compactMap { Double($0) } ?? [1280, 820]
+        let metrics = WindowMetrics(width: size[0], height: size[1])
+        let window = NSPanel(contentRect: NSRect(x: 40, y: 40, width: size[0], height: size[1]), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.ignoresMouseEvents = true
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: PageHost(page: page, router: router, mainView: mainViewState)
+            .environment(\.windowMetrics, metrics)
+            .environmentObject(SessionManager.shared).environmentObject(APIClient.shared).environmentObject(FlixorCore.shared)
+            .environmentObject(router).environmentObject(mainViewState)
+            .flixorAppearance().preferredColorScheme(.dark))
+        window.orderBack(nil)
+        self.window = window
+        say("opened window=\(window.windowNumber)")
+        for command in (UserDefaults.standard.string(forKey: "testScript") ?? "wait:8,snap:page").split(separator: ",") {
+            let parts = command.split(separator: ":", maxSplits: 1).map(String.init)
+            let value = parts.count > 1 ? parts[1] : ""
+            switch parts[0] {
+            case "wait": try? await Task.sleep(nanoseconds: UInt64((Double(value) ?? 1) * 1_000_000_000))
+            case "scroll":
+                let scrolls = Self.views(in: window.contentView).compactMap { $0 as? NSScrollView }
+                guard let view = scrolls.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) else { say("no scroll view"); continue }
+                view.contentView.scroll(to: NSPoint(x: 0, y: Double(value) ?? 0))
+                view.reflectScrolledClipView(view.contentView)
+            case "click":
+                let xy = value.split(separator: "/").compactMap { Double($0) }
+                guard xy.count == 2 else { continue }
+                let point = NSPoint(x: xy[0], y: size[1] - xy[1])
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { window.sendEvent(event) }
+                    try? await Task.sleep(nanoseconds: 60_000_000)
+                }
+                say("click \(value) home=\(router.homePath.count) new=\(router.newPopularPath.count)")
+            case "snap": snap(value)
+            default: say("unknown \(command)")
+            }
+        }
         exit(0)
     }
 
@@ -337,7 +403,7 @@ final class PlayerTestHarness {
         case "vol": vm.setVolume(Float(number / 100))
         case "mute": vm.toggleMute()
         case "audio": vm.setAudioTrack(Int(number), remember: false)
-        case "sub": number > 0 ? vm.setSubtitleTrack(Int(number), remember: false) : vm.playbackEngine?.disableSubtitles()
+        case "sub": number > 0 ? vm.setSubtitleTrack(Int(number), remember: false) : { vm.playbackEngine?.disableSubtitles(); vm.removePlexSubtitle(); vm.readTracks() }()
         case "addsub":
             let option = StremioSubtitleCandidate(id: "test-sub", url: value, lang: "eng", format: nil, addonId: "test", addonName: "Test")
             do { try await vm.attachExternalSubtitle(option, remember: false) } catch { say("addsub failed \(error)") }
@@ -367,7 +433,7 @@ final class PlayerTestHarness {
             return
         case "faildirect":
             // As if the original file kept failing to open.
-            vm.directPlayRetryCount = vm.maxDirectPlayRetries
+            vm.directPlayRetryCount = 9
             vm.handlePlaybackFailure(early: true)
         case "engine": say("engine \((vm.playbackEngine as? AetherPlaybackEngine)?.debugSummary ?? "mpv")"); return
         case "stats":
@@ -378,6 +444,20 @@ final class PlayerTestHarness {
             say("audio \(vm.availableAudioTracks.map { "\($0.id):\($0.displayName)\($0.selected ? "*" : "")" }) subs \(vm.availableSubtitleTracks.map { "\($0.id):\($0.displayName)\($0.selected ? "*" : "")" }) chapters \(vm.chapters.map { "\($0.displayName)@\($0.time)" })"); return
         case "cues":
             say("cues source=\(vm.subtitleCueSource) all=\(vm.subtitleCues.count) seen=\(vm.observedSubtitleCues.map(\.text)) active=\(vm.activeSubtitleCue?.text ?? "-")"); return
+        case "snap": snap(value); return
+        case "info":
+            await withCheckedContinuation { done in vm.refreshNowPlaying { done.resume() } }
+            say("info \(vm.statsModel.nowPlaying.lines.map { "\($0.kind.rawValue)=\($0.value)" }) delivery=\(vm.plexDelivery?.summary ?? "-") notice=\(vm.notice ?? "-")"); return
+        case "dv":
+            guard let engine = vm.playbackEngine else { return }
+            if let choice = DolbyVisionChoice(rawValue: value) { vm.chooseDolbyVision(choice) }
+            say("dv options \(engine.dolbyVisionOptions.map { "\($0.choice.rawValue):\($0.title)" }) now \(engine.dolbyVisionChoice.rawValue)"); return
+        case "mpv": say("offers MPV \(vm.offersMPV)"); vm.playWithMPV()
+        case "convert": vm.streamFromPlex()
+        case "retry": vm.retry()
+        case "next": vm.playNext()
+        case "previous": vm.playPrevious()
+        case "episodes": say("previous=\(vm.previousEpisode.map { "S\($0.parentIndex ?? 0)E\($0.index ?? 0)" } ?? "-") next=\(vm.nextEpisode.map { "S\($0.parentIndex ?? 0)E\($0.index ?? 0)" } ?? "-") season=\(vm.seasonEpisodes.count) title=\(vm.item.title)"); return
         case "stop": vm.stopPlayback()
         case "move": await move()
         case "thumb":
@@ -430,7 +510,7 @@ final class PlayerTestHarness {
         default: say("unknown command \(name)")
         }
         try? await Task.sleep(nanoseconds: 50_000_000)
-        say(String(format: "%@ t=%.2f/%.2f playing=%@ loading=%@ speed=%.2f vol=%.2f audio=%@ sub=%@ transcoding=%@ hls=%@ error=%@",
+        say(String(format: "%@ t=%.2f/%.2f playing=%@ loading=%@\(vm.isBuffering ? " BUFFERING" : "") speed=%.2f vol=%.2f audio=%@ sub=%@ transcoding=%@ hls=%@ error=%@",
                    value.isEmpty ? name : "\(name):\(value)", vm.playbackEngine?.currentTimePosition ?? -1, vm.duration, "\(vm.isPlaying)", "\(vm.isLoading)",
                    vm.playbackSpeed, vm.volume, "\(vm.currentAudioTrackId ?? 0)", "\(vm.currentSubtitleTrackId ?? 0)", "\(vm.isTranscoding)", "\(vm.currentURLIsHLS)", vm.error ?? "-"))
     }
@@ -472,12 +552,61 @@ final class PlayerTestHarness {
         other.orderOut(nil)
     }
 
+    /// Draws the window's controls and text (not the video) into the -testShots folder, also while the screen is locked.
+    private func snap(_ name: String) {
+        guard let folder = UserDefaults.standard.string(forKey: "testShots"), let view = (window?.attachedSheet ?? window)?.contentView,
+              let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: picture)
+        try? picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(folder)/\(name).png"))
+        say("snap \(name) \(Int(view.bounds.width))x\(Int(view.bounds.height))")
+    }
+
     private func quit() async {
         Self.viewModel?.stopPlayback()
         window?.contentView = nil
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         say("closed, view model released=\(Self.viewModel == nil)")
         exit(0)
+    }
+}
+
+/// One page as the app shows it, for PlayerTestHarness.showPage.
+private struct PageHost: View {
+    let page: String
+    @ObservedObject var router: NavigationRouter
+    let mainView: MainViewState
+    @StateObject private var watchlist = WatchlistController()
+
+    var body: some View {
+        content
+            .background(Color.black)
+            .environmentObject(watchlist)
+            .environment(\.cardWatchlistController, watchlist)
+            .environment(\.cardNavigationContext, CardNavigationContext(router: router, mainViewState: mainView))
+    }
+
+    @ViewBuilder private var content: some View {
+        switch page {
+        case "home": NavigationStack(path: $router.homePath) { HomeView().navigationDestinations() }
+        case "new": NavigationStack(path: $router.newPopularPath) { NewPopularView().navigationDestinations() }
+        case "appearance": settings { AppearanceSettingsView() }
+        case "rows": settings { HomeScreenAppearanceView() }
+        case "detailsettings": settings { DetailsScreenSettingsView() }
+        default:
+            let id = String(page.dropFirst("details:".count))
+            let isShow = id.hasPrefix("show=")
+            NavigationStack(path: $router.homePath) {
+                DetailsView(item: MediaItem(
+                    id: isShow ? String(id.dropFirst(5)) : id, title: "", type: isShow ? "show" : "movie", thumb: nil, art: nil, year: nil, rating: nil, duration: nil,
+                    viewOffset: nil, summary: nil, grandparentTitle: nil, grandparentThumb: nil, grandparentArt: nil, grandparentRatingKey: nil,
+                    parentIndex: nil, index: nil, parentRatingKey: nil, parentTitle: nil, leafCount: nil, viewedLeafCount: nil))
+                    .navigationDestinations()
+            }
+        }
+    }
+
+    private func settings<Content: View>(@ViewBuilder _ view: () -> Content) -> some View {
+        ScrollView { view().padding() }
     }
 }
 #endif

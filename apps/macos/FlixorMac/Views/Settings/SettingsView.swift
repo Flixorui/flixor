@@ -82,7 +82,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         case .streamingAvailability: return String(localized: "Top 10 and new arrivals from FlixPatrol and Streaming Availability")
         case .ai: return String(localized: "Apple Intelligence, or your own OpenAI or Anthropic key")
         case .appearance: return String(localized: "Accent colour and background")
-        case .advanced: return String(localized: "Debug logging and diagnostics")
+        case .advanced: return String(localized: "Caches, logs and resetting the interface")
         case .about: return String(localized: "App information and credits")
         }
     }
@@ -99,6 +99,8 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         case .mybluray: return "bluray blu-ray 4k uhd disc physical collection wishlist editions apple tv trailers parents guide common sense imdb letterboxd ratings api key"
         case .streamingAvailability: return "flixpatrol streaming availability movie of the night top 10 netflix prime disney apple max paramount hulu starz hotstar api key"
         case .ai: return "ai artificial intelligence apple intelligence openai chatgpt gpt anthropic claude api key describe search"
+        case .advanced: return "clear image cache artwork debug logging logs reset interface settings defaults"
+        case .about: return "version build licences licenses acknowledgements privacy"
         default: return ""
         }
     }
@@ -1111,9 +1113,41 @@ private struct TraktSettingsContent: View {
 private struct AdvancedSettingsContent: View {
     @ObservedObject private var logger = AppLogger.shared
     @State private var showLogsSheet = false
+    /// Bytes of images on disk; nil until counted.
+    @State private var imageCacheSize: Int?
+    @State private var isClearingImages = false
+    @State private var didClearImages = false
+    @State private var didClearArtwork = false
+    @State private var confirmsReset = false
+    @State private var didReset = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.s16) {
+            SettingsSectionHeader(title: "Storage")
+            SettingsGroupCard {
+                SettingsRow(icon: "photo.on.rectangle", iconColor: .blue, title: "Image Cache", subtitle: "Posters and backdrops are downloaded again as needed") {
+                    if let imageCacheSize {
+                        Text(Int64(imageCacheSize), format: .byteCount(style: .file))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    Button(didClearImages ? "Cleared" : isClearingImages ? "Clearing…" : "Clear", action: clearImages)
+                        .buttonStyle(.settingsSecondary)
+                        .disabled(isClearingImages || didClearImages)
+                }
+                SettingsRow(icon: "wand.and.stars", iconColor: .purple, title: "Artwork Choices", subtitle: "Which title artwork was picked for each card; refreshing looks it up again", showDivider: false) {
+                    Button(didClearArtwork ? "Refreshed" : "Refresh") {
+                        ResolvedArtworkCache.shared.clear()
+                        BillboardImageCache.shared.clear()
+                        didClearArtwork = true
+                    }
+                    .buttonStyle(.settingsSecondary)
+                    .disabled(didClearArtwork)
+                }
+            }
+            .task { imageCacheSize = await Self.countImages() }
+
+            SettingsSectionHeader(title: "Diagnostics")
             // Debug Logging Toggle
             SettingsGroupCard {
                 SettingsRow(
@@ -1146,9 +1180,44 @@ private struct AdvancedSettingsContent: View {
                     showLogsSheet = true
                 }
             }
+
+            SettingsSectionHeader(title: "Reset")
+            SettingsGroupCard {
+                SettingsRow(icon: "arrow.counterclockwise", iconColor: .red, title: "Interface Settings", subtitle: "Home, Library, Details, Navigation, cards and Appearance go back to how they came", showDivider: false) {
+                    Button(didReset ? "Reset Done" : "Reset…") { confirmsReset = true }
+                        .buttonStyle(.settingsDestructive)
+                        .disabled(didReset)
+                }
+            }
         }
         .sheet(isPresented: $showLogsSheet) {
             LogsSheetView(isPresented: $showLogsSheet)
+        }
+        .alert("Reset interface settings?", isPresented: $confirmsReset) {
+            Button("Cancel", role: .cancel) {}
+            Button("Reset", role: .destructive) {
+                UserDefaults.standard.resetInterfaceSettings()
+                didReset = true
+            }
+        } message: {
+            Text("Home rows, cards, Library, Details, Navigation and Appearance go back to how they came, for this profile. Accounts, addons, collections, watch history and downloads are kept.")
+        }
+    }
+
+    private static func countImages() async -> Int {
+        await Task.detached(priority: .utility) { ImageCache.shared.diskSize() }.value
+    }
+
+    private func clearImages() {
+        isClearingImages = true
+        Task {
+            await Task.detached(priority: .userInitiated) {
+                ImageCache.shared.clear()
+                URLCache.shared.removeAllCachedResponses()
+            }.value
+            imageCacheSize = await Self.countImages()
+            isClearingImages = false
+            didClearImages = true
         }
     }
 }
@@ -1195,12 +1264,18 @@ private struct AboutSettingsContent: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Flixor")
                     .font(.system(size: 19, weight: .bold))
-                Text("Version \(Bundle.main.appVersion) · A native macOS client for Plex and Stremio")
+                Text("A native macOS client for Plex and Stremio")
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
             }
         }
         .padding(.bottom, DS.Space.s4)
+
+        SettingsGroupCard {
+            info("Version", "\(Bundle.main.appVersion) (\(Bundle.main.appBuild))")
+            info("macOS", systemVersion)
+            info("Player", UserDefaults.standard.playerBackend.rawValue, showDivider: false)
+        }
 
         SettingsGroupCard {
             SettingsNavigationRow(icon: "globe", iconColor: .gray, title: "Website", subtitle: "flixor.xyz") {
@@ -1218,56 +1293,34 @@ private struct AboutSettingsContent: View {
         }
 
         SettingsGroupCard {
-            SettingsNavigationRow(title: "Acknowledgements", subtitle: "Phosphor Icons, Heroicons") {
+            SettingsNavigationRow(title: "Acknowledgements", subtitle: "Open-source components and their licences") {
                 showAcknowledgements = true
             }
-            SettingsNavigationRow(title: "Privacy Policy") {}
-            SettingsNavigationRow(title: "Terms of Service", showDivider: false) {}
+            SettingsNavigationRow(title: "Privacy Policy", showDivider: false) {
+                open("https://flixor.xyz/privacy")
+            }
         }
         .sheet(isPresented: $showAcknowledgements) {
             AcknowledgementsSheet(isPresented: $showAcknowledgements)
         }
     }
 
+    private var systemVersion: String {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        return "\(version.majorVersion).\(version.minorVersion)" + (version.patchVersion > 0 ? ".\(version.patchVersion)" : "")
+    }
+
+    private func info(_ title: LocalizedStringKey, _ value: String, showDivider: Bool = true) -> some View {
+        SettingsRow(title: title, showDivider: showDivider) {
+            Text(verbatim: value)
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+        }
+    }
+
     private func open(_ address: String) {
         if let url = URL(string: address) { NSWorkspace.shared.open(url) }
-    }
-}
-
-private struct AcknowledgementsSheet: View {
-    @Binding var isPresented: Bool
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Acknowledgements")
-                    .font(.system(size: 15, weight: .semibold))
-                Spacer()
-                Button("Done") { isPresented = false }
-                    .keyboardShortcut(.defaultAction)
-            }
-            .padding(DS.Space.s16)
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: DS.Space.s12) {
-                    Text("Navigation icons: Phosphor Icons (MIT License, © 2023 Phosphor Icons) and Heroicons (MIT License, © Tailwind Labs, Inc.).")
-                        .font(.system(size: 12.5))
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(ThirdPartyNotices.iconLicenses)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                    Text(verbatim: ThirdPartyNotices.aetherEngine)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(DS.Space.s16)
-            }
-        }
-        .frame(width: 600, height: 520)
-        .pureBlackSheetBackground()
     }
 }
 
@@ -1378,62 +1431,3 @@ struct SettingsView_Previews: PreviewProvider {
     static var previews: some View { SettingsView() }
 }
 #endif
-
-// MARK: - Third-party notices
-
-enum ThirdPartyNotices {
-    /// AetherEngine, its FFmpeg and its optional parts (the file is shared with the Apple TV app).
-    static let aetherEngine = Bundle.main.url(forResource: "AetherEngine-Licences", withExtension: "txt")
-        .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
-
-    /// Full licence texts for the navigation icons in Assets.xcassets/NavIcons.
-    static let iconLicenses = """
-    Phosphor Icons (https://phosphoricons.com)
-
-    MIT License
-
-    Copyright (c) 2023 Phosphor Icons
-
-    Permission is hereby granted, free of charge, to any person obtaining a copy
-    of this software and associated documentation files (the "Software"), to deal
-    in the Software without restriction, including without limitation the rights
-    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-    copies of the Software, and to permit persons to whom the Software is
-    furnished to do so, subject to the following conditions:
-
-    The above copyright notice and this permission notice shall be included in all
-    copies or substantial portions of the Software.
-
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-    SOFTWARE.
-
-    Heroicons (https://heroicons.com)
-
-    MIT License
-
-    Copyright (c) Tailwind Labs, Inc.
-
-    Permission is hereby granted, free of charge, to any person obtaining a copy
-    of this software and associated documentation files (the "Software"), to deal
-    in the Software without restriction, including without limitation the rights
-    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-    copies of the Software, and to permit persons to whom the Software is
-    furnished to do so, subject to the following conditions:
-
-    The above copyright notice and this permission notice shall be included in all
-    copies or substantial portions of the Software.
-
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-    SOFTWARE.
-    """
-}

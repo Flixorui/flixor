@@ -81,6 +81,8 @@ class SessionManager: ObservableObject {
         // Check if we have a stored active profile
         if let storedProfileId = UserDefaults.standard.string(forKey: activeProfileIdKey) {
             ProfileStorage.shared.setCurrentProfile(storedProfileId)
+            // Views have read the settings by now, without a profile.
+            ProfileSettings.shared.reloadFromStorage()
         }
     }
 
