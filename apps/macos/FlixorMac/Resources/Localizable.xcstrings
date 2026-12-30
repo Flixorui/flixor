@@ -3,7 +3,6 @@
   "strings": {
     " (no %@ heights)": {},
     "\"Previously on\" recaps": {},
-    "\"Same as Home\" follows Home Screen > Card Poster Size": {},
     "\"Why you'd like it\"": {},
     "%@ (age %lld)": {
       "localizations": {
@@ -534,6 +533,16 @@
         }
       }
     },
+    "%lld of %lld shown": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$lld of %2$lld shown"
+          }
+        }
+      }
+    },
     "%lld of %lld watched": {
       "localizations": {
         "en": {
@@ -802,6 +811,7 @@
     "A browser window will open to\nauthenticate with Plex.tv": {},
     "A key was not accepted": {},
     "A native macOS client for Plex and Stremio": {},
+    "A row of genres above the posters. When off, Genre is a menu next to Year.": {},
     "A soft wash of the hero’s colors behind Home": {},
     "A to Z": {},
     "A/V Sync": {},
@@ -1144,6 +1154,7 @@
     "Choose how you want to discover content": {},
     "Choose how you want to discover content.": {},
     "Choose source": {},
+    "Choose which Plex server’s libraries to show": {},
     "Choose…": {},
     "Clear": {},
     "Clear Logs": {},
@@ -1446,7 +1457,6 @@
     "Downloads": {
       "extractionState": "manual"
     },
-    "Drag libraries to reorder the tabs. Which libraries appear at all is set in Catalogs.": {},
     "Drag sections to reorder. In the tabbed layout each visible section becomes a tab.": {},
     "Drag to move": {},
     "Drag to reorder": {},
@@ -1460,6 +1470,7 @@
     "Each Streaming Availability key stops for the day at this many calls": {},
     "Each key adds its own 1,000 calls a month. Keys from": {},
     "Each person on this Mac uses their own key. Keys are kept in the Keychain, per profile.": {},
+    "Each server has its own tabs; switch servers at the top of the Library. Libraries that are off also leave Home.": {},
     "Earlier": {},
     "Edge of your seat": {},
     "Edit": {},
@@ -1551,7 +1562,6 @@
     "Fill": {},
     "Filmography": {},
     "Filter catalogs": {},
-    "Filters for Each Library": {},
     "Finale": {},
     "Find": {},
     "Find What You Love": {},
@@ -1623,8 +1633,6 @@
     "Great": {},
     "Greek": {},
     "Grid": {},
-    "Grid or List View": {},
-    "Grid, genre chips, tabs and what the Library remembers": {},
     "Group Episodes by Series": {},
     "Guest Stars": {},
     "Guide": {},
@@ -1656,7 +1664,6 @@
     "Handled by Apple’s player": {},
     "Hardware Decoding": {},
     "Hardware decoding": {},
-    "Header": {},
     "Header Icons (64pt)": {},
     "Heat": {},
     "Hebrew": {},
@@ -1774,7 +1781,7 @@
     "KIDS": {},
     "Keep Expanded": {},
     "Keep Sidebar Expanded": {},
-    "Keep the selected genre and year when you come back": {},
+    "Keeps the genre and year you picked": {},
     "Kept on this Mac for this profile.": {},
     "Key added.": {},
     "Key not accepted": {},
@@ -1796,15 +1803,16 @@
     "Later": {},
     "Layout": {},
     "Layout and stream caching options": {},
+    "Layout, which libraries show, and what the Library opens with": {},
     "Leave empty to use Flixor's key.": {},
     "Leave out shows with more unwatched episodes than this (needs Trakt)": {},
     "Leave out shows you follow but haven't watched yet": {},
     "Less": {},
     "Let Plex convert it": {},
+    "Libraries": {},
     "Library": {},
     "Library Only": {},
     "Library Only Mode": {},
-    "Library Preview": {},
     "Library and Downloads are hidden because they need a Plex server. Connect Plex in Settings → Plex to show them.": {},
     "Light & short": {},
     "List": {},
@@ -1832,6 +1840,7 @@
     "Loading endpoints…": {},
     "Loading genres...": {},
     "Loading libraries...": {},
+    "Loading libraries…": {},
     "Loading list": {},
     "Loading lists…": {},
     "Loading more sources…": {},
@@ -2193,7 +2202,6 @@
     "On this version of macOS the player asks whether to play it with MPV instead": {},
     "On your Plex": {},
     "One mixed row per service": {},
-    "One-click genres under the title. When off, Genre is a menu next to Year.": {},
     "Online": {},
     "Only HTTP(S) direct streams are supported in-app": {},
     "Only Shows You've Started": {},
@@ -2204,7 +2212,7 @@
     "Open %@": {},
     "Open %@ in your browser": {},
     "Open Details": {},
-    "Open Library On": {},
+    "Open On": {},
     "Open Preferences and find the API section": {},
     "Open Settings": {},
     "Open Trakt": {},
@@ -2213,6 +2221,7 @@
     "Open the movie’s page": {},
     "Open the show’s page": {},
     "Open-source components and their licences": {},
+    "Opening the Library": {},
     "Opening the original file…": {},
     "Opens details": {},
     "Opens externally": {},
@@ -2560,7 +2569,9 @@
     "Release date": {},
     "Release year": {},
     "Released": {},
-    "Remember": {},
+    "Remember Each Library’s Filters": {},
+    "Remember Each Library’s Sort Order": {},
+    "Remember Grid or List": {},
     "Remember Track Selection": {},
     "Remember audio/subtitle language choices": {},
     "Remote": {},
@@ -2631,7 +2642,6 @@
     "Rename…": {},
     "Render FPS": {},
     "Rent": {},
-    "Reopen in the view you used last": {},
     "Repackage without re-encoding when direct play isn’t possible": {},
     "Replay trailer": {},
     "Report an Issue": {},
@@ -2924,7 +2934,6 @@
     "Show the TMDB rating on each episode": {},
     "Show trending content from TMDB": {},
     "Show what happens": {},
-    "Shown after your libraries": {},
     "Shown in %@": {},
     "Shown in %@ (base layer)": {},
     "Shown in HDR by MPV": {},
@@ -2979,7 +2988,6 @@
     "Sort by": {},
     "Sort by %@": {},
     "Sort comments": {},
-    "Sort for Each Library": {},
     "Source": {},
     "Source Rules": {},
     "Source stopped working. Finding a replacement (%lld of %lld)…": {
@@ -3112,7 +3120,6 @@
     "TV show": {},
     "TV shows": {},
     "Tabbed": {},
-    "Tabs": {},
     "Tabs follow the section order below": {},
     "Talk": {},
     "Tall": {},
@@ -3169,6 +3176,7 @@
     "The stream stopped and no working replacement was found. Choose another source.": {},
     "The stream was interrupted. Try again or pick another source.": {},
     "The subtitles couldn’t be loaded": {},
+    "The tabs of the Library, in this order. Libraries that are off also leave Home.": {},
     "These settings apply to movie and TV show detail pages.": {},
     "These sources didn't return any titles. Edit the collection to change them.": {},
     "Thickness": {},
@@ -3520,7 +3528,6 @@
     "developers.movieofthenight.com ↗": {},
     "direct play failed": {},
     "direct play stalled": {},
-    "e.g. Movies by newest added, TV Shows by title": {},
     "error %lld": {},
     "from %@": {},
     "from MDBList": {},

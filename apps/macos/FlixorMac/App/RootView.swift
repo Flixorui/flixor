@@ -323,6 +323,7 @@ struct MainView: View {
                         .navigationDestinations()
                 }
                 .pushAppearance(depth: router.homePath.count)
+                .keepsToWindow()
                 .id(contentRefreshId) // Only changes on profile switch, not tab switch
                 .opacity(mainViewState.selectedTab == .home ? 1 : 0)
                 .zIndex(mainViewState.selectedTab == .home ? 1 : 0)
@@ -336,6 +337,7 @@ struct MainView: View {
                             .navigationDestinations()
                     }
                     .pushAppearance(depth: router.searchPath.count)
+                    .keepsToWindow()
                     .opacity(mainViewState.selectedTab == .search ? 1 : 0)
                     .zIndex(mainViewState.selectedTab == .search ? 1 : 0)
                     .releasesArtworkWhenHidden(mainViewState.selectedTab != .search)
@@ -350,6 +352,7 @@ struct MainView: View {
                             .navigationDestinations()
                     }
                     .pushAppearance(depth: router.libraryPath.count)
+                    .keepsToWindow()
                     .opacity(mainViewState.selectedTab == .library ? 1 : 0)
                     .zIndex(mainViewState.selectedTab == .library ? 1 : 0)
                     .releasesArtworkWhenHidden(mainViewState.selectedTab != .library)
@@ -363,6 +366,7 @@ struct MainView: View {
                             .navigationDestinations()
                     }
                     .pushAppearance(depth: router.myListPath.count)
+                    .keepsToWindow()
                     .opacity(mainViewState.selectedTab == .myList ? 1 : 0)
                     .zIndex(mainViewState.selectedTab == .myList ? 1 : 0)
                     .releasesArtworkWhenHidden(mainViewState.selectedTab != .myList)
@@ -376,6 +380,7 @@ struct MainView: View {
                             .navigationDestinations()
                     }
                     .pushAppearance(depth: router.newPopularPath.count)
+                    .keepsToWindow()
                     .opacity(mainViewState.selectedTab == .newPopular ? 1 : 0)
                     .zIndex(mainViewState.selectedTab == .newPopular ? 1 : 0)
                     .releasesArtworkWhenHidden(mainViewState.selectedTab != .newPopular)
@@ -389,6 +394,7 @@ struct MainView: View {
                             .navigationDestinations()
                     }
                     .pushAppearance(depth: router.downloadsPath.count)
+                    .keepsToWindow()
                     .opacity(mainViewState.selectedTab == .downloads ? 1 : 0)
                     .zIndex(mainViewState.selectedTab == .downloads ? 1 : 0)
                     .releasesArtworkWhenHidden(mainViewState.selectedTab != .downloads)
@@ -687,3 +693,10 @@ struct FloatingBackButton: View {
         .environmentObject(APIClient.shared)
 }
 #endif
+
+private extension View {
+    /// All tabs are laid out together: one that is wider than the window would widen the others too.
+    func keepsToWindow() -> some View {
+        frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+    }
+}

@@ -329,11 +329,24 @@ final class PlayerTestHarness {
         let window = NSPanel(contentRect: NSRect(x: 40, y: 40, width: size[0], height: size[1]), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.ignoresMouseEvents = true
         window.isReleasedWhenClosed = false
+        // "main": the whole app window, which measures itself, under a title bar like the app's.
+        if page == "main" {
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView, .nonactivatingPanel]
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.toolbar = NSToolbar()
+            window.toolbarStyle = .unified
+            window.contentView = NSHostingView(rootView: RootView()
+                .environmentObject(SessionManager.shared).environmentObject(APIClient.shared).environmentObject(FlixorCore.shared)
+                .frame(minWidth: 1024, minHeight: 768)
+                .flixorAppearance().trackWindowMetrics().preferredColorScheme(.dark))
+        } else {
         window.contentView = NSHostingView(rootView: PageHost(page: page, router: router, mainView: mainViewState)
             .environment(\.windowMetrics, metrics)
             .environmentObject(SessionManager.shared).environmentObject(APIClient.shared).environmentObject(FlixorCore.shared)
             .environmentObject(router).environmentObject(mainViewState)
             .flixorAppearance().preferredColorScheme(.dark))
+        }
         window.orderBack(nil)
         self.window = window
         say("opened window=\(window.windowNumber)")
@@ -350,7 +363,7 @@ final class PlayerTestHarness {
             case "click":
                 let xy = value.split(separator: "/").compactMap { Double($0) }
                 guard xy.count == 2 else { continue }
-                let point = NSPoint(x: xy[0], y: size[1] - xy[1])
+                let point = NSPoint(x: xy[0], y: window.frame.height - xy[1])
                 for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                     if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { window.sendEvent(event) }
@@ -358,6 +371,32 @@ final class PlayerTestHarness {
                 }
                 say("click \(value) home=\(router.homePath.count) new=\(router.newPopularPath.count)")
             case "snap": snap(value)
+            case "size":
+                let to = value.split(separator: "x").compactMap { Double($0) }
+                if to.count == 2 { window.setContentSize(NSSize(width: to[0], height: to[1])) }
+            case "menu":
+                // The next click opens a menu: this item is chosen and the menu closed at once.
+                let title = value
+                var token: NSObjectProtocol?
+                token = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { [weak self] note in
+                    guard let menu = note.object as? NSMenu else { return }
+                    if let token { NotificationCenter.default.removeObserver(token) }
+                    RunLoop.main.perform(inModes: [.eventTracking, .common]) {
+                        MainActor.assumeIsolated {
+                            self?.say("menu \(menu.items.map { ($0.state == .on ? "*" : "") + $0.title })")
+                            if let index = menu.items.firstIndex(where: { $0.title == title }) { menu.performActionForItem(at: index) }
+                            menu.cancelTrackingWithoutAnimation()
+                        }
+                    }
+                }
+            case "libraries":
+                struct Library: Decodable { let key: String; let title: String }
+                for library in (try? await APIClient.shared.get("/api/plex/libraries") as [Library]) ?? [] { say("library \(library.key) \(library.title)") }
+            case "widths":
+                // Scroll views whose page is wider than they are.
+                for view in Self.views(in: window.contentView).compactMap({ $0 as? NSScrollView }) {
+                    say("scroll \(Int(view.frame.width))x\(Int(view.frame.height)) at \(Int(view.convert(NSPoint.zero, to: nil).x)) page \(Int(view.documentView?.frame.width ?? 0))x\(Int(view.documentView?.frame.height ?? 0))")
+                }
             default: say("unknown \(command)")
             }
         }
@@ -590,6 +629,7 @@ private struct PageHost: View {
         case "home": NavigationStack(path: $router.homePath) { HomeView().navigationDestinations() }
         case "new": NavigationStack(path: $router.newPopularPath) { NewPopularView().navigationDestinations() }
         case "appearance": settings { AppearanceSettingsView() }
+        case "library": settings { LibraryScreenSettingsView() }
         case "rows": settings { HomeScreenAppearanceView() }
         case "detailsettings": settings { DetailsScreenSettingsView() }
         default:

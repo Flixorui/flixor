@@ -33,9 +33,24 @@ struct LibraryFilterBarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.s12) {
             HStack(alignment: .center, spacing: DS.Space.s10) {
-                tabs
+                // Too many to fit: they scroll. A row that can't shrink would widen the whole window.
+                ViewThatFits(in: .horizontal) {
+                    tabs
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal, showsIndicators: false) { tabs.padding(.trailing, DS.Space.s32) }
+                            .mask {
+                                HStack(spacing: 0) {
+                                    Color.black
+                                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: DS.Space.s32)
+                                }
+                            }
+                            .onAppear { proxy.scrollTo(currentDestination) }
+                            .onChange(of: currentDestination) { tab in withAnimation(DS.Motion.standard) { proxy.scrollTo(tab) } }
+                    }
+                }
                 Spacer(minLength: DS.Space.s16)
                 if viewModel.contentTab == .library {
+                    if servers.count > 1 { serverMenu }
                     searchControl
                     if !librarySettings.showGenreChips && !viewModel.genres.isEmpty { genreMenu }
                     if !viewModel.years.isEmpty { yearMenu }
@@ -86,6 +101,7 @@ struct LibraryFilterBarView: View {
     /// Plex sections in the order chosen in Settings > Library Screen, then Collections (unless hidden).
     private var destinations: [(Destination, String)] {
         let sections = librarySettings.ordered(viewModel.sections) { $0.id }
+            .filter { currentServer == nil || $0.server == currentServer }
             .map { (Destination.section($0.id), $0.title) }
         let showCollections = librarySettings.showCollectionsTab || viewModel.contentTab == .collections
         // Hidden once the key turns out to have no Blu-ray.com login, unless it's the open tab.
@@ -94,6 +110,30 @@ struct LibraryFilterBarView: View {
         return sections
             + (showCollections ? [(.collections, String(localized: "Collections"))] : [])
             + (showPhysical ? [(.physical, String(localized: "Physical"))] : [])
+    }
+
+    // MARK: Servers
+
+    private var servers: [PlexLibraryServer] { PlexLibraryServer.all(of: viewModel.sections.map(\.server)) }
+
+    /// The tabs are this server's libraries.
+    private var currentServer: PlexLibraryServer? { viewModel.activeSection?.server ?? servers.first }
+
+    private var serverMenu: some View {
+        LibraryPillMenu(label: nil, value: currentServer?.name ?? "", systemImage: "server.rack", isActive: false) {
+            ForEach(servers) { server in
+                Button { show(server) } label: { checkLabel(server.name, checked: server == currentServer) }
+            }
+        }
+        .help("Choose which Plex server’s libraries to show")
+    }
+
+    /// Opens the server's library of the same kind (films stay films), else its first.
+    private func show(_ server: PlexLibraryServer) {
+        guard server != currentServer else { return }
+        let sections = librarySettings.ordered(viewModel.sections) { $0.id }.filter { $0.server == server }
+        let kind = viewModel.activeSection?.kind
+        if let section = sections.first(where: { $0.kind == kind }) ?? sections.first { onSelectSection(section) }
     }
 
     private var currentDestination: Destination {
@@ -118,6 +158,8 @@ struct LibraryFilterBarView: View {
                                 .transition(.opacity)
                         }
                     }
+                    .fixedSize()
+                    .id(destination)
                 }
             }
         }

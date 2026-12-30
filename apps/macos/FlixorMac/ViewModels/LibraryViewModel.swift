@@ -10,6 +10,37 @@ import FlixorKit
 import Foundation
 import SwiftUI
 
+/// The server a library is on. Libraries of several servers arrive titled "Movies · Server".
+struct PlexLibraryServer: Hashable, Identifiable {
+    let id: String
+    let name: String
+
+    @MainActor
+    init(libraryKey: String) {
+        let pool = FlixorCore.shared.plexPool
+        let server = PlexRef.split(libraryKey).serverId ?? PlexRef.homeServerId
+        id = server ?? ""
+        name = pool.name(of: server) ?? "Plex"
+    }
+
+    func stripped(_ title: String) -> String {
+        let suffix = " · \(name)"
+        return title.hasSuffix(suffix) && title.count > suffix.count ? String(title.dropLast(suffix.count)) : title
+    }
+
+    /// The servers of `libraries`, in the order set in Settings > Plex.
+    @MainActor
+    static func all(of libraries: [PlexLibraryServer]) -> [PlexLibraryServer] {
+        let pool = FlixorCore.shared.plexPool
+        var servers: [PlexLibraryServer] = []
+        for server in libraries where !servers.contains(server) { servers.append(server) }
+        return servers.enumerated().sorted {
+            let a = pool.rank(of: $0.element.id), b = pool.rank(of: $1.element.id)
+            return a == b ? $0.offset < $1.offset : a < b
+        }.map(\.element)
+    }
+}
+
 @MainActor
 final class LibraryViewModel: ObservableObject {
     // MARK: - Types
@@ -101,8 +132,10 @@ final class LibraryViewModel: ObservableObject {
         }
 
         let id: String
+        /// Without the server's name, which the header shows once for all its libraries.
         let title: String
         let kind: Kind
+        let server: PlexLibraryServer
     }
 
     struct LibraryEntry: Identifiable {
@@ -405,7 +438,8 @@ final class LibraryViewModel: ObservableObject {
             case "show": kind = .show
             default: kind = .other
             }
-            return LibrarySectionSummary(id: lib.key, title: lib.title, kind: kind)
+            let server = PlexLibraryServer(libraryKey: lib.key)
+            return LibrarySectionSummary(id: lib.key, title: server.stripped(lib.title), kind: kind, server: server)
         }
         let filter = PlexLibraryFilter(enabledKeys: UserDefaults.standard.enabledLibraryKeys)
         sections = mapped.filter { $0.kind != .other && filter.shows($0.id) }

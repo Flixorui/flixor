@@ -71,7 +71,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         case .player: return String(localized: "Playback, decoding, buffering and seeking")
         case .content: return String(localized: "Which libraries show, and whether Flixor suggests things you don't own")
         case .homeScreenAppearance: return String(localized: "Hero, rows, Continue Watching and cards")
-        case .libraryScreen: return String(localized: "Grid, genre chips, tabs and what the Library remembers")
+        case .libraryScreen: return String(localized: "Layout, which libraries show, and what the Library opens with")
         case .detailsScreen: return String(localized: "Episodes, sections and layout")
         case .sidebar: return String(localized: "Navigation style and tabs")
         case .tmdb: return String(localized: "Artwork, metadata and language from The Movie Database")

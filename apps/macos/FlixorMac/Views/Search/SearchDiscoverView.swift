@@ -11,6 +11,8 @@ import SwiftUI
 struct SearchDiscoverView: View {
     @ObservedObject private var profileSettings = ProfileSettings.shared
     @ObservedObject var viewModel: DiscoverViewModel
+    /// The page without the sidebar.
+    let pageWidth: CGFloat
     let onTap: (SearchViewModel.SearchResult) -> Void
 
     @Environment(\.flixorTheme) private var theme
@@ -33,13 +35,13 @@ struct SearchDiscoverView: View {
 
     private var columnCount: Int {
         // Allowance for a visible scroller so the last column never clips.
-        let available = metrics.width - SearchLayout.gutter * 2 - DS.Space.s16
+        let available = pageWidth - SearchLayout.gutter * 2 - DS.Space.s16
         let minWidth = metrics.posterWidth(designWidth: 150, storedSize: profileSettings.posterSize)
         return max(2, Int((available + gridSpacing) / (minWidth + gridSpacing)))
     }
 
     private var itemWidth: CGFloat {
-        let available = metrics.width - SearchLayout.gutter * 2 - DS.Space.s16
+        let available = pageWidth - SearchLayout.gutter * 2 - DS.Space.s16
         let columns = CGFloat(columnCount)
         return floor((available - gridSpacing * (columns - 1)) / columns)
     }

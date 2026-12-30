@@ -11,6 +11,9 @@ import FlixorKit
 struct SearchView: View {
     @StateObject private var viewModel = SearchViewModel()
     @StateObject private var discoverViewModel = DiscoverViewModel()
+    @Environment(\.windowMetrics) private var metrics
+    /// Measured width of the page (the content area, excluding the nav rail).
+    @State private var pageWidth: CGFloat = 0
     @EnvironmentObject private var router: NavigationRouter
     @EnvironmentObject private var mainViewState: MainViewState
     @ObservedObject private var profileSettings = ProfileSettings.shared
@@ -74,6 +77,9 @@ struct SearchView: View {
                 }
                 .background(TabScrollObserver(tab: .search))
             }
+            // The page's width, not the grid's: a grid too wide for it would never shrink.
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .readContentWidth(into: $pageWidth)
         }
         .background(findShortcut)
         .navigationTitle("")
@@ -166,7 +172,7 @@ struct SearchView: View {
             }
 
             if showDiscover {
-                SearchDiscoverView(viewModel: discoverViewModel, onTap: { item in
+                SearchDiscoverView(viewModel: discoverViewModel, pageWidth: pageWidth > 0 ? pageWidth : metrics.width, onTap: { item in
                     navigateToDetails(item: item)
                 })
             } else {
