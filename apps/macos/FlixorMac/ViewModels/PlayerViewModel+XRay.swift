@@ -11,7 +11,7 @@ import Foundation
 extension PlayerViewModel {
     /// Called when a file has loaded. Keeps X-Ray if it's the same title, else restarts it.
     func startXRayIfNeeded() {
-        guard AISettings.shared.isXRayActive, mpvController != nil else {
+        guard AISettings.shared.isXRayActive, playbackEngine != nil else {
             print("🎭 [XRay] off (AI \(AISettings.shared.isEnabled), X-Ray \(AISettings.shared.xrayEnabled))")
             stopXRay()
             return

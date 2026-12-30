@@ -8,30 +8,23 @@
 import SwiftUI
 import AppKit
 
-struct MPVVideoView: NSViewRepresentable {
-    let mpvController: MPVPlayerController
+/// Shows whichever engine plays.
+struct PlayerVideoView: NSViewRepresentable {
+    let engine: PlaybackEngine
 
-    func makeNSView(context: Context) -> MPVNSView {
-        print("🎬 [MPVVideoView] makeNSView called")
-        let view = MPVNSView()
-        view.mpvController = mpvController
-        return view
-    }
+    func makeNSView(context: Context) -> PlayerVideoHostView { engine.makeVideoView() }
 
-    func updateNSView(_ nsView: MPVNSView, context: Context) {
-        // No updates needed
-    }
+    func updateNSView(_ nsView: PlayerVideoHostView, context: Context) {}
 
-    static func dismantleNSView(_ nsView: MPVNSView, coordinator: ()) {
+    static func dismantleNSView(_ nsView: PlayerVideoHostView, coordinator: ()) {
         // Stop rendering BEFORE the view is deallocated
         nsView.stopRendering()
     }
 }
 
-class MPVNSView: NSView {
-    var videoLayer: MPVVideoLayer? // Internal access for PiP controls
-    weak var mpvController: MPVPlayerController?
-    var isPiPTransitioning = false // Flag to prevent issues during PiP
+class MPVNSView: PlayerVideoHostView {
+    private var videoLayer: MPVVideoLayer?
+    private var mpvController: MPVPlayerController? { engine as? MPVPlayerController }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -62,8 +55,6 @@ class MPVNSView: NSView {
             return
         }
 
-        self.mpvController = controller
-
         // The video layer is a sublayer, so mpv's subtitle layer can sit beside it
         let layer = createVideoLayer()
         self.videoLayer = layer
@@ -80,7 +71,7 @@ class MPVNSView: NSView {
     /// Hides the video, then removes it only after mpv has let go of the layers and
     /// the hidden frame is on screen: on macOS 27, pulling a visible sample-buffer layer
     /// out while its video receiver is torn down can stop the display (plezy #2823).
-    func stopRendering() {
+    override func stopRendering() {
         let layers = layer?.sublayers ?? []
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -96,7 +87,7 @@ class MPVNSView: NSView {
         } else {
             remove()
         }
-        mpvController = nil
+        engine = nil
         videoLayer = nil
     }
 
@@ -110,7 +101,7 @@ class MPVNSView: NSView {
             if let controller = mpvController, !controller.isInitialized {
                 print("🔧 [MPVNSView] Calling setupMPVRendering")
                 setupMPVRendering(controller: controller)
-            } else if mpvController == nil {
+            } else if engine == nil {
                 print("⚠️ [MPVNSView] mpvController is nil!")
             } else {
                 print("✅ [MPVNSView] MPV already initialized")
@@ -141,12 +132,14 @@ class MPVNSView: NSView {
         updateLayerSize()
     }
 
-    /// Force update for new bounds (used during PiP transitions)
-    func forceUpdateForNewBounds(_ newBounds: CGRect) {
-        videoLayer?.forceUpdateForNewBounds(newBounds)
+    override func adoptWindow(scale: CGFloat) {
+        guard let layer = videoLayer else { return }
+        layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        layer.contentsScale = scale
+        layer.forceUpdateForNewBounds(CGRect(origin: .zero, size: bounds.size))
     }
 
     deinit {
-        // mpvController cleanup is handled by stopRendering()
+        // The engine is shut down by stopRendering()
     }
 }

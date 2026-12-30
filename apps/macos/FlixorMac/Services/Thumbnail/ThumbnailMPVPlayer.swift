@@ -232,7 +232,7 @@ class ThumbnailMPVPlayer {
 
     /// Opens the file with the main player's network options (headers, TLS, reconnect)
     /// and waits until it has loaded. Blocking; returns false on failure or timeout.
-    func loadVideo(options: MPVNetworkLoadOptions) -> Bool {
+    func loadVideo(options: MediaLoadOptions) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         guard let mpv = mpv, !isShutDown else { return false }
@@ -244,10 +244,6 @@ class ThumbnailMPVPlayer {
         currentVideoURL = nil
 
         print("📸 [ThumbnailMPV] Loading video")
-        for entry in UserDefaults.standard.getEnabledMpvConfigEntries()
-        where MPVNetworkLoadOptions.networkConfigKeys.contains(entry.key) {
-            mpv_set_property_string(mpv, entry.key, entry.value)
-        }
         mpv_set_property_string(mpv, "tls-verify", options.verifyTLS ? "yes" : "no")
         if let caFile = MPVPlayerController.systemCAFile {
             mpv_set_property_string(mpv, "tls-ca-file", caFile)

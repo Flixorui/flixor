@@ -254,48 +254,15 @@ extension PlayerViewModel {
                 print("⚠️ [Player] Could not fetch metadata: \(error)")
             }
 
-            var startURL: URL
-            var isDirectPlay = false
-            if let d = directURL {
-                self.streamURL = d
-                startURL = d
-                isDirectPlay = true
+            // A session from the quality before this one
+            await stopTranscodeSession()
+            if let directURL {
+                self.streamURL = directURL
+                self.currentURLIsHLS = false
+                self.isTranscoding = false
             } else {
-                // Fallback: backend HLS endpoint with selected quality
-                print("📺 [Player] Requesting stream URL from backend (HLS, quality: \(selectedQuality.rawValue))")
-                struct StreamResponse: Codable { let url: String }
-                let response: StreamResponse = try await api.get(
-                    "/api/plex/stream/\(ratingKey)",
-                    queryItems: buildTranscodeQueryItems(quality: selectedQuality)
-                )
-                print("📺 [Player] Received stream URL: \(response.url)")
-                guard let u = URL(string: response.url) else {
-                    throw NSError(domain: "PlayerError", code: -1, userInfo: [NSLocalizedDescriptionKey: String(localized: "Invalid stream URL")])
-                }
-                startURL = u
-                self.currentURLIsHLS = true
-                self.isTranscoding = selectedQuality.requiresTranscoding
-            }
-
-            // Handle transcoding URLs
-            // DASH: Use start.mpd URL directly (like web player)
-            // Direct Play: Use URL as-is
-            if !isDirectPlay && startURL.absoluteString.contains("start.mpd") {
-                // DASH transcode: Use start.mpd directly (MPV/DASH.js handles it)
-                print("📺 [Player] Using DASH transcode URL directly")
-
-                // Extract session ID for cleanup
-                if let sessionParam = URLComponents(string: startURL.absoluteString)?.queryItems?.first(where: { $0.name == "session" })?.value {
-                    self.sessionId = sessionParam
-                }
-
-                self.streamURL = startURL
-                print("✅ [Player] DASH URL: \(startURL.absoluteString)")
-
-            } else {
-                // Direct Play
-                self.streamURL = startURL
-                print("✅ [Player] Stream URL ready: \(startURL.absoluteString)")
+                print("📺 [Player] Asking Plex for an HLS stream (quality: \(selectedQuality.rawValue))")
+                try await startPlexStream(ratingKey: ratingKey)
             }
 
             // Initialize player
@@ -304,25 +271,17 @@ extension PlayerViewModel {
             }
 
             // Load file in MPV
-            guard let mpvController = self.mpvController else {
-                throw NSError(domain: "PlayerError", code: -1, userInfo: [NSLocalizedDescriptionKey: String(localized: "MPV controller not initialized")])
+            guard let engine = self.playbackEngine else {
+                throw NSError(domain: "PlayerError", code: -1, userInfo: [NSLocalizedDescriptionKey: String(localized: "The player isn’t ready")])
             }
 
-            // Wait for MPV to be initialized (view must be in window first)
-            var waitCount = 0
-            let maxWaitCount = 50 // 5 seconds max
-            while !mpvController.isInitialized && waitCount < maxWaitCount {
-                print("⏳ [MPV] Waiting for initialization... (\(waitCount)/\(maxWaitCount))")
-                try await Task.sleep(nanoseconds: 100_000_000) // 100ms
-                waitCount += 1
-            }
-
-            guard mpvController.isInitialized else {
-                throw NSError(domain: "PlayerError", code: -1, userInfo: [NSLocalizedDescriptionKey: String(localized: "MPV failed to initialize (timeout)")])
+            // The engine is ready once its view is in a window
+            guard await engine.waitUntilInitialized() else {
+                throw NSError(domain: "PlayerError", code: -1, userInfo: [NSLocalizedDescriptionKey: String(localized: "The player couldn’t start")])
             }
 
             print("🎬 [MPV] Loading file: \(finalURL.absoluteString)")
-            mpvController.loadFile(finalURL.absoluteString, headers: plexStreamHeaders, verifyTLS: false)
+            engine.loadFile(finalURL.absoluteString, headers: plexStreamHeaders, verifyTLS: false, startAt: startPosition)
 
             // MPV will handle playback automatically
             // Property and event callbacks will update our @Published properties
@@ -363,58 +322,38 @@ extension PlayerViewModel {
 
         isChangingQuality = true
 
-        let savedTime = currentTime > 2 ? currentTime : 0
-
+        resumeAtCurrentPosition()
         selectedQuality = newQuality
         isTranscoding = newQuality.requiresTranscoding
 
         Task {
-            defer {
-                // Always reset changing quality flag
-                isChangingQuality = false
-            }
-
-            // Stop current playback
+            defer { isChangingQuality = false }
             stopProgressTracking()
-
-            // Reload stream with new quality
             await loadStreamURL()
-
-            // DASH supports seeking to any position (unlike HLS)
-            // MPV and DASH.js handle adaptive segment loading automatically
-            if savedTime > 2 {
-                // Wait for stream to initialize
-                let waitTime: UInt64 = isTranscoding ? 3_000_000_000 : 500_000_000 // 3s for DASH, 0.5s for Direct Play
-                try? await Task.sleep(nanoseconds: waitTime)
-
-                seek(to: savedTime)
-                print("⏩ [Player] Restored position: \(Int(savedTime))s")
-            }
         }
     }
 
-    // MARK: - Stream URL Building
+    /// The next load carries on from here (a new quality, or the same title reopened).
+    private func resumeAtCurrentPosition() {
+        guard currentTime > 2 else { return }
+        forcedResumeSeconds = currentTime
+        forcedResumeIsExact = true
+        initialSeekApplied = false
+    }
 
-    /// Build query items for DASH transcoding based on selected quality
-    /// Backend expects "quality" and "resolution" params, which it converts to Plex params
-    private func buildTranscodeQueryItems(quality: PlaybackQuality) -> [URLQueryItem] {
-        var queryItems: [URLQueryItem] = [
-            URLQueryItem(name: "protocol", value: "dash"),  // Use DASH only (better seek support than HLS)
-            URLQueryItem(name: "directPlay", value: "0"),
-            URLQueryItem(name: "directStream", value: "0")
-        ]
-
-        // Backend expects "quality" (not "maxVideoBitrate") and "resolution" (not "videoResolution")
-        // The backend converts these to the proper Plex API params
-        if let bitrate = quality.bitrate {
-            queryItems.append(URLQueryItem(name: "quality", value: String(bitrate)))
+    /// Has Plex convert the title at the selected quality and points `streamURL` at the result.
+    private func startPlexStream(ratingKey: String) async throws {
+        guard let baseUrl = plexBaseUrl, let token = plexToken else {
+            throw NSError(domain: "PlayerError", code: -1, userInfo: [NSLocalizedDescriptionKey: String(localized: "No Plex server connection available")])
         }
-
-        if let resolution = quality.resolution {
-            queryItems.append(URLQueryItem(name: "resolution", value: resolution))
-        }
-
-        return queryItems
+        let session = try await PlexStreamSession.start(
+            baseURL: baseUrl, token: token, ratingKey: ratingKey, mediaIndex: item.mediaIndex ?? 0,
+            quality: selectedQuality, headers: plexStreamHeaders
+        )
+        sessionId = session.id
+        streamURL = session.playlist
+        currentURLIsHLS = true
+        isTranscoding = selectedQuality.requiresTranscoding
     }
 
     // MARK: - Cleanup
@@ -425,6 +364,7 @@ extension PlayerViewModel {
               let token = plexToken else {
             return
         }
+        self.sessionId = nil
 
         do {
             let stopUrl = "\(baseUrl)/video/:/transcode/universal/stop?session=\(sessionId)&X-Plex-Token=\(token)"
@@ -525,28 +465,16 @@ extension PlayerViewModel {
             self.plexBaseUrl = baseUrl
             self.plexToken = token
 
-            // 6. Reload in MPV
-            let savedPosition = currentTime > 2 ? currentTime : 0
-
-            guard let mpvController = self.mpvController else {
+            // 6. Reload
+            guard let engine = self.playbackEngine else {
                 print("❌ [Player] MPV controller not available")
                 return false
             }
 
             print("🎬 [MPV] Reloading file with fresh URL")
             self.fileStartTime = nil // Reset to detect new loading errors
-            mpvController.loadFile(url.absoluteString, headers: plexStreamHeaders, verifyTLS: false)
-
-            // Seek will happen after file-loaded event via applyInitialSeekIfNeeded
-            // But we need to preserve the position
-            if savedPosition > 2 {
-                // Wait for file to load, then seek
-                try? await Task.sleep(nanoseconds: 1_000_000_000) // 1 second
-                if self.duration > 0 && savedPosition < self.duration {
-                    self.seek(to: savedPosition)
-                    print("⏩ [Player] Restored position: \(Int(savedPosition))s")
-                }
-            }
+            resumeAtCurrentPosition()
+            engine.loadFile(url.absoluteString, headers: plexStreamHeaders, verifyTLS: false, startAt: startPosition)
 
             print("✅ [Player] Successfully retried direct play with fresh URL")
             return true
@@ -557,81 +485,18 @@ extension PlayerViewModel {
         }
     }
 
-    /// Retry with HLS transcoding as fallback (for MPV backend)
+    /// The original file didn't open: have Plex stream it instead.
     private func retryWithHLS() async {
-        print("↩️ [Player] Falling back to HLS transcoding (quality: \(selectedQuality.rawValue))")
-
+        print("↩️ [Player] Falling back to Plex's HLS stream (quality: \(selectedQuality.rawValue))")
         do {
-            let ratingKey = item.id.replacingOccurrences(of: "plex:", with: "")
-            struct StreamResponse: Codable { let url: String }
-            let response: StreamResponse = try await api.get(
-                "/api/plex/stream/\(ratingKey)",
-                queryItems: buildTranscodeQueryItems(quality: selectedQuality)
-            )
-            guard let url = URL(string: response.url) else {
-                throw NSError(domain: "PlayerError", code: -2, userInfo: [NSLocalizedDescriptionKey: String(localized: "Invalid HLS URL")])
+            await stopTranscodeSession()
+            try await startPlexStream(ratingKey: item.id.replacingOccurrences(of: "plex:", with: ""))
+            guard let engine = self.playbackEngine, let streamURL else {
+                throw NSError(domain: "PlayerError", code: -1, userInfo: [NSLocalizedDescriptionKey: String(localized: "The player isn’t ready")])
             }
-
-            self.streamURL = url
-            self.currentURLIsHLS = true
-            self.isTranscoding = selectedQuality.requiresTranscoding
-
-            // Handle session URL if needed (start.m3u8)
-            var finalURL = url
-            if url.absoluteString.contains("start.m3u8") {
-                print("📺 [Player] Starting HLS transcode session")
-
-                // Extract session ID
-                if let sessionParam = URLComponents(string: url.absoluteString)?.queryItems?.first(where: { $0.name == "session" })?.value {
-                    self.sessionId = sessionParam
-                }
-
-                // Start the session
-                let (_, startResponse) = try await URLSession.shared.data(from: url)
-                if let httpResponse = startResponse as? HTTPURLResponse {
-                    print("📺 [Player] Start response: \(httpResponse.statusCode)")
-                }
-
-                // Wait for transcoder (MPV needs more time)
-                let delaySeconds = 5
-                print("⏳ [Player] Waiting \(delaySeconds)s for transcoder...")
-                try? await Task.sleep(nanoseconds: UInt64(delaySeconds) * 1_000_000_000)
-
-                // Build session URL
-                if let sessionId = self.sessionId,
-                   let baseUrlString = url.absoluteString.components(separatedBy: "/video/").first,
-                   let token = URLComponents(string: url.absoluteString)?.queryItems?.first(where: { $0.name == "X-Plex-Token" })?.value {
-                    let sessionURL = "\(baseUrlString)/video/:/transcode/universal/session/\(sessionId)/base/index.m3u8?X-Plex-Token=\(token)"
-                    if let sessionUrl = URL(string: sessionURL) {
-                        finalURL = sessionUrl
-                        self.streamURL = sessionUrl
-                        print("✅ [Player] Using session URL: \(sessionURL)")
-                    }
-                }
-            }
-
-            let savedPosition = currentTime > 2 ? currentTime : 0
-
-            guard let mpvController = self.mpvController else {
-                throw NSError(domain: "PlayerError", code: -1, userInfo: [NSLocalizedDescriptionKey: String(localized: "MPV controller not available")])
-            }
-
-            print("🎬 [MPV] Loading HLS stream")
             self.fileStartTime = nil
-            mpvController.loadFile(finalURL.absoluteString, headers: plexStreamHeaders, verifyTLS: false)
-
-            // Restore position after file loads
-            if savedPosition > 2 {
-                try? await Task.sleep(nanoseconds: 2_000_000_000) // 2 seconds for HLS
-                if self.duration > 0 && savedPosition < self.duration {
-                    self.seek(to: savedPosition)
-                    print("⏩ [Player] Restored position: \(Int(savedPosition))s")
-                }
-            }
-
-            self.isLoading = false
-            print("✅ [Player] HLS fallback successful")
-
+            resumeAtCurrentPosition()
+            engine.loadFile(streamURL.absoluteString, headers: plexStreamHeaders, verifyTLS: false, startAt: startPosition)
         } catch {
             print("❌ [Player] HLS fallback failed: \(error)")
             self.error = String(localized: "Failed to load video: \(error.localizedDescription)")

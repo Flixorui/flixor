@@ -18,6 +18,7 @@ struct FlixorMacApp: App {
         // Initialize AppLogger early to capture all logs
         _ = AppLogger.shared
         BundledDefaults.registerSensitiveValues()
+        UserDefaults.standard.movePlayerSettingsToAether()
 
         // Configure FlixorCore
         let clientId = getOrCreateClientId()
@@ -32,6 +33,10 @@ struct FlixorMacApp: App {
             platform: "macOS",
             deviceName: Host.current().localizedName ?? "Flixor Mac"
         )
+
+        #if FLIXOR_PLAYER_TEST
+        PlayerTestHarness.startIfRequested()
+        #endif
     }
 
     var body: some Scene {

@@ -331,7 +331,7 @@ struct ChaptersPanel: View {
         .padding(.bottom, 140)
     }
 
-    private func calculateProgress(for chapter: MPVChapter) -> Double? {
+    private func calculateProgress(for chapter: PlayerChapter) -> Double? {
         guard let currentIndex = viewModel.currentChapterIndex else { return nil }
         if chapter.index < currentIndex {
             return 1.0 // Completed
@@ -350,7 +350,7 @@ struct ChaptersPanel: View {
 
 private struct ChapterListRow: View {
     @Environment(\.flixorTheme) private var theme
-    let chapter: MPVChapter
+    let chapter: PlayerChapter
     let isCurrent: Bool
     let progress: Double?
     let action: () -> Void

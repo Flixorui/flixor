@@ -250,7 +250,7 @@ struct PlayerControlsView: View {
                     }
 
                     // Audio & Subtitles button (MPV only)
-                    if viewModel.mpvController != nil {
+                    if viewModel.playbackEngine != nil {
                         Button(action: {
                             togglePanel(showAudioSubtitles) { showAudioSubtitles = true }
                         }) {
@@ -545,13 +545,13 @@ struct PlayerControlsView: View {
             })
         }
 
-        if viewModel.mpvController != nil && !viewModel.chapters.isEmpty {
+        if viewModel.playbackEngine != nil && !viewModel.chapters.isEmpty {
             menu.addItem(MenuActionItem(title: String(localized: "Chapters…"), systemImage: "list.bullet.rectangle") {
                 showChaptersPanel = true
             })
         }
 
-        if viewModel.mpvController != nil {
+        if viewModel.playbackEngine != nil {
             menu.addItem(MenuActionItem(title: String(localized: "Aspect Ratio: \(viewModel.aspectMode.displayName)…"), systemImage: viewModel.aspectMode.systemImage) {
                 showAspectPanel = true
             })

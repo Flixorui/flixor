@@ -191,7 +191,7 @@ extension PlayerViewModel {
     }
 
     /// Find credits chapter by name (fallback when no Plex marker exists)
-    private func findCreditsChapter() -> MPVChapter? {
+    private func findCreditsChapter() -> PlayerChapter? {
         let creditsKeywords = ["credits", "end credits", "ending credits"]
 
         return chapters.first { chapter in
@@ -281,7 +281,7 @@ extension PlayerViewModel {
             // user cancelled it, once the player closed, or during a source lookup.
             if nextEpisodeCountdown == nil && nextEpisodeCountdownTimer == nil,
                !nextEpisodeCountdownDismissed, !isResolvingNextEpisode,
-               mpvController?.isShutDown == false {
+               playbackEngine?.isShutDown == false {
                 print("🎬 [Countdown] TRIGGERED via \(trigger.source)! Starting 5s countdown")
                 startNextEpisodeCountdown()
             }
@@ -315,7 +315,7 @@ extension PlayerViewModel {
 
         // EOF, the countdown and the Next button can all land here: navigate once,
         // and never from a player that has already closed.
-        guard !didNavigateToEpisode, mpvController?.isShutDown == false else { return }
+        guard !didNavigateToEpisode, playbackEngine?.isShutDown == false else { return }
         didNavigateToEpisode = true
 
         // Create MediaItem from next episode, preserving mediaIndex for version consistency
@@ -359,7 +359,7 @@ extension PlayerViewModel {
             playStreamEpisode(season: season, episode: number, episodeTitle: episode.title)
             return
         }
-        guard !didNavigateToEpisode, mpvController?.isShutDown == false else { return }
+        guard !didNavigateToEpisode, playbackEngine?.isShutDown == false else { return }
         didNavigateToEpisode = true
 
         let episodeItem = MediaItem(

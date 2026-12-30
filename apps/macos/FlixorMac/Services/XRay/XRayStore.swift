@@ -47,7 +47,12 @@ actor XRayStore {
         #else
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         #endif
-        base = support.appendingPathComponent("Flixor/XRay", isDirectory: true)
+        #if FLIXOR_PLAYER_TEST
+        let folder = "Flixor/XRay-PlayerTest"
+        #else
+        let folder = "Flixor/XRay"
+        #endif
+        base = support.appendingPathComponent(folder, isDirectory: true)
         try? FileManager.default.createDirectory(at: base.appendingPathComponent("faces"), withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: base.appendingPathComponent("titles"), withIntermediateDirectories: true)
     }

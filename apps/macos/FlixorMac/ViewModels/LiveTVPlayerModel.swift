@@ -2,7 +2,7 @@
 //  LiveTVPlayerModel.swift
 //  FlixorMac
 //
-//  Personal build only (FLIXOR_LIVE_TV). Live playback on the shared mpv
+//  Personal build only (FLIXOR_LIVE_TV). Live playback on the chosen
 //  engine, with xtream-web's verified source failover (docs/stream-failover.md):
 //  Auto moves to the next verified source after a fatal error or 25 seconds
 //  without startup or progress, tries each source once, then shows an error.
@@ -17,7 +17,7 @@ import IOKit.pwr_mgt
 final class LiveTVPlayerModel: ObservableObject {
     enum State: Equatable { case idle, starting, playing, failed(String) }
 
-    @Published private(set) var controller: MPVPlayerController?
+    @Published private(set) var controller: PlaybackEngine?
     @Published private(set) var channel: LiveChannel?
     @Published private(set) var state: State = .idle
     @Published private(set) var isPaused = false
@@ -25,8 +25,8 @@ final class LiveTVPlayerModel: ObservableObject {
     @Published private(set) var currentSourceId: String?
     /// nil = Auto.
     @Published private(set) var pinnedSourceId: String?
-    @Published private(set) var audioTracks: [MPVTrack] = []
-    @Published private(set) var subtitleTracks: [MPVTrack] = []
+    @Published private(set) var audioTracks: [PlayerTrack] = []
+    @Published private(set) var subtitleTracks: [PlayerTrack] = []
     @Published var volume: Double = 100 { didSet { controller?.setVolume(volume) } }
     @Published var isMuted = false { didSet { controller?.setMute(isMuted) } }
 
@@ -36,7 +36,7 @@ final class LiveTVPlayerModel: ObservableObject {
     private var lastProgressAt = Date()
     private var startedPlayback = false
     private var lastTimePos: Double?
-    /// True from loadfile until mpv starts the new file, so a late error from
+    /// True from loading until the engine starts the new file, so a late error from
     /// the replaced file is not blamed on the new source.
     private var awaitingFileStart = false
     private var watchdog: Timer?
@@ -86,9 +86,10 @@ final class LiveTVPlayerModel: ObservableObject {
         load(sourceId: id ?? currentSourceId ?? channel.sourceIds.first ?? channel.id)
     }
 
-    /// Jumps back to the live edge by reopening the current source.
+    /// Jumps back to the live edge, by reopening the current source where the engine can't.
     func goLive() {
         guard let current = currentSourceId else { return }
+        if state == .playing, controller?.seekToLive() == true { return }
         load(sourceId: current)
     }
 
@@ -130,12 +131,12 @@ final class LiveTVPlayerModel: ObservableObject {
 
     private func ensureController() {
         guard controller == nil || controller?.isShutDown == true else { return }
-        let c = MPVPlayerController()
-        c.onPropertyChange = { [weak self] name, value in
-            Task { @MainActor [weak self] in self?.handleProperty(name, value) }
+        let c = UserDefaults.standard.playerBackend.makeEngine()
+        c.onChange = { [weak self] change in
+            Task { @MainActor [weak self] in self?.handleChange(change) }
         }
-        c.onEvent = { [weak self] name in
-            Task { @MainActor [weak self] in self?.handleEvent(name) }
+        c.onEvent = { [weak self] event in
+            Task { @MainActor [weak self] in self?.handleEvent(event) }
         }
         controller = c
     }
@@ -173,7 +174,7 @@ final class LiveTVPlayerModel: ObservableObject {
             controller.setVolume(self.volume)
             controller.setMute(self.isMuted)
             // The URL carries the account credentials: log only the source id.
-            controller.loadFile(url.absoluteString, logLabel: "live:\(sourceId)")
+            controller.loadLive(url.absoluteString, logLabel: "live:\(sourceId)")
             AppLogger.shared.info("[LiveTV] Playing \(self.channel?.displayName ?? "") source \(sourceId)")
         }
     }
@@ -214,10 +215,10 @@ final class LiveTVPlayerModel: ObservableObject {
         }
     }
 
-    private func handleProperty(_ name: String, _ value: Any?) {
-        switch name {
-        case "time-pos":
-            guard let t = value as? Double else { return }
+    private func handleChange(_ change: PlaybackEngineChange) {
+        switch change {
+        case .position(let t):
+            guard let t else { return }
             if let last = lastTimePos, t > last {
                 lastProgressAt = Date()
                 if !startedPlayback {
@@ -227,29 +228,29 @@ final class LiveTVPlayerModel: ObservableObject {
                 }
             }
             lastTimePos = t
-        case "pause":
-            isPaused = (value as? Bool) ?? false
-        case "paused-for-cache":
-            isBuffering = (value as? Bool) ?? false
-        case "track-list":
+        case .paused(let paused):
+            isPaused = paused
+        case .buffering(let buffering):
+            isBuffering = buffering
+        case .tracks:
             refreshTracks()
-        default:
+        case .duration, .volume, .muted:
             break
         }
     }
 
-    private func handleEvent(_ name: String) {
-        if name == "file-started" { awaitingFileStart = false; return }
+    private func handleEvent(_ event: PlaybackEngineEvent) {
+        if event == .fileStarted { awaitingFileStart = false; return }
         if awaitingFileStart { return }
-        switch name {
-        case "file-error":
+        switch event {
+        case .fileError:
             sourceFailed(reason: "stream error")
-        case "file-ended":
+        case .fileEnded:
             // A live stream that "ends" has dropped.
             if state == .playing || state == .starting { sourceFailed(reason: "stream ended") }
-        case "file-loaded":
+        case .fileLoaded:
             refreshTracks()
-        default:
+        case .fileStarted, .playbackRestart, .fileStopped:
             break
         }
     }

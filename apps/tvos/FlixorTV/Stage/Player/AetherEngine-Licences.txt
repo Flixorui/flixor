@@ -1,4 +1,4 @@
-Open-source components of the AetherEngine playback engine in Flixor for Apple TV
+Open-source components of the AetherEngine playback engine in Flixor for Apple TV and Mac
 ================================================================================
 
 AetherEngine 7.87.0, LGPL-3.0 with an App Store / DRM exception. Linked into FlixorAether.framework.

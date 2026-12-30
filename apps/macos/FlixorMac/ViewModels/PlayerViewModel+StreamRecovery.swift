@@ -39,7 +39,7 @@ extension PlayerViewModel {
         streamLoadWatchdog = Task { [weak self] in
             try? await Task.sleep(nanoseconds: timeout * 1_000_000_000)
             guard !Task.isCancelled, let self, self.sourceKind == .stream,
-                  self.streamPlaybackItem?.uri == uri, self.mpvController?.isShutDown == false else { return }
+                  self.streamPlaybackItem?.uri == uri, self.playbackEngine?.isShutDown == false else { return }
             print("⏱️ [Player] Source did not start within \(timeout)s")
             AppLogger.shared.warn("[StreamRecovery] Source did not start in time", data: [
                 "addonName": self.streamPlaybackItem?.addonName ?? "",
@@ -60,7 +60,7 @@ extension PlayerViewModel {
             try? await Task.sleep(nanoseconds: timeout * 1_000_000_000)
             guard !Task.isCancelled, let self, !self.isLoading,
                   self.streamRecoveryAttempts < self.maxStreamRecoveryAttempts,
-                  self.mpvController?.isShutDown == false else { return }
+                  self.playbackEngine?.isShutDown == false else { return }
             print("⏱️ [Player] Source stalled for \(timeout)s")
             AppLogger.shared.warn("[StreamRecovery] Source stalled", data: [
                 "addonName": self.streamPlaybackItem?.addonName ?? "",
@@ -81,7 +81,7 @@ extension PlayerViewModel {
     /// attempt is possible (attempts used up, or the title can't be looked up),
     /// in which case the caller shows the error.
     func attemptStreamRecovery(early: Bool) -> Bool {
-        guard sourceKind == .stream, let failed = streamPlaybackItem, mpvController?.isShutDown == false else { return false }
+        guard sourceKind == .stream, let failed = streamPlaybackItem, playbackEngine?.isShutDown == false else { return false }
         // A second failure event for the same file while we are already recovering.
         if isPerformingStreamRecovery { return true }
         guard streamRecoveryAttempts < maxStreamRecoveryAttempts,
@@ -139,7 +139,7 @@ extension PlayerViewModel {
         }
 
         // The user may have closed the player or switched source meanwhile.
-        guard streamPlaybackItem?.id == failed.id, mpvController?.isShutDown == false else {
+        guard streamPlaybackItem?.id == failed.id, playbackEngine?.isShutDown == false else {
             isPerformingStreamRecovery = false
             streamEngineStatus = nil
             return

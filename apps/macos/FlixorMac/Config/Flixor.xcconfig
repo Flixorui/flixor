@@ -25,4 +25,11 @@ FLIXOR_INFOPLIST_FILE = FlixorMac/Info.plist
 // Personal build features. Personal.xcconfig is gitignored and only exists on
 // the owner's Mac; it turns on FLIXOR_LIVE_TV (Xtream Live TV mode). Without it
 // none of the Live TV code is compiled. See Personal.example.xcconfig.
+// Compile conditions of the edition being built, empty in the public one. Kept apart from
+// SWIFT_ACTIVE_COMPILATION_CONDITIONS so that release.sh can clear it: clearing that one would
+// also turn off the optional parts of the AetherEngine package.
+FLIXOR_EDITION_CONDITIONS =
+
 #include? "Personal.xcconfig"
+
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) $(FLIXOR_EDITION_CONDITIONS)

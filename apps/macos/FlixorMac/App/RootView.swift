@@ -158,10 +158,6 @@ struct RootView: View {
         .environmentObject(watchlistController)
         .environment(\.cardWatchlistController, watchlistController)
         .task {
-            if UserDefaults.standard.playerBackend == .avplayer {
-                UserDefaults.standard.playerBackend = .mpv
-                AppLogger.shared.info("[Player] Migrated stored backend preference to MPV for macOS")
-            }
             // Wait for FlixorCore to initialize
             let plexRestored = await FlixorCore.shared.initialize()
             // Existing installs have no stored mode; a live Plex session means Plex mode.

@@ -25,7 +25,7 @@ class MPVPiPWindowManager {
 
     private var pipWindow: NSWindow?
     private var windowDelegate: PiPWindowDelegate?
-    private var mpvView: MPVNSView?
+    private var mpvView: PlayerVideoHostView?
     private var originalParentView: NSView?
     private var originalConstraints: [NSLayoutConstraint] = []
     private var isPiPActive = false
@@ -59,6 +59,9 @@ class MPVPiPWindowManager {
     }
 
     private func persistFrame(_ frame: NSRect) {
+        #if FLIXOR_PLAYER_TEST
+        return // The place the user chose stays.
+        #endif
         UserDefaults.standard.set(NSStringFromRect(frame), forKey: PersistenceKeys.frame)
     }
 
@@ -95,7 +98,7 @@ class MPVPiPWindowManager {
         return NSRect(x: originX, y: originY, width: width, height: height)
     }
 
-    private func preferredAspectRatio(explicitAspectRatio: CGSize?, mpvView: MPVNSView) -> NSSize {
+    private func preferredAspectRatio(explicitAspectRatio: CGSize?, mpvView: PlayerVideoHostView) -> NSSize {
         if let explicitAspectRatio, explicitAspectRatio.width > 0, explicitAspectRatio.height > 0 {
             return NSSize(width: explicitAspectRatio.width, height: explicitAspectRatio.height)
         }
@@ -130,9 +133,9 @@ class MPVPiPWindowManager {
         self.originalParentView = nil
         self.originalConstraints = []
 
-        // Extract the actual MPVNSView from the hosting view hierarchy
-        guard let mpvView = mpvViewController.getMPVNSView() else {
-            showError(message: String(localized: "Unable to find MPV video view"))
+        // Extract the actual PlayerVideoHostView from the hosting view hierarchy
+        guard let mpvView = mpvViewController.getVideoHostView() else {
+            showError(message: String(localized: "Picture in Picture isn’t available for this video."))
             return
         }
 
@@ -227,13 +230,7 @@ class MPVPiPWindowManager {
 
 
             // CRITICAL: Force layer to update for PiP bounds
-            if let layer = mpvView.videoLayer {
-                layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-                layer.contentsScale = window.backingScaleFactor
-
-                let pipBounds = CGRect(origin: .zero, size: mpvView.bounds.size)
-                layer.forceUpdateForNewBounds(pipBounds)
-            }
+            mpvView.adoptWindow(scale: window.backingScaleFactor)
 
             let overlay: PiPControlOverlay
             if let existingOverlay = controlOverlay {
@@ -352,13 +349,8 @@ class MPVPiPWindowManager {
 
             originalParent.layoutSubtreeIfNeeded()
 
-            if let layer = mpvView.videoLayer,
-               let mainWindow = originalParent.window {
-                layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-                layer.contentsScale = mainWindow.backingScaleFactor
-
-                let restoredBounds = CGRect(origin: .zero, size: mpvView.bounds.size)
-                layer.forceUpdateForNewBounds(restoredBounds)
+            if let mainWindow = originalParent.window {
+                mpvView.adoptWindow(scale: mainWindow.backingScaleFactor)
             }
 
             mpvView.isPiPTransitioning = false
@@ -423,11 +415,11 @@ class MPVPiPWindowManager {
     }
 
     private func skip(seconds: Double) {
-        guard let mpvController = mpvView?.mpvController else {
+        guard let engine = mpvView?.engine else {
             return
         }
 
-        mpvController.seekRelative(seconds: seconds)
+        engine.seekRelative(seconds: seconds)
     }
 
     private func togglePlayPause() {
@@ -441,21 +433,21 @@ class MPVPiPWindowManager {
 
         print("✅ [PiP] mpvView exists: \(mpvView)")
 
-        guard let mpvController = mpvView.mpvController else {
-            print("❌ [PiP] mpvController is nil")
+        guard let engine = mpvView.engine else {
+            print("❌ [PiP] engine is nil")
             return
         }
 
-        print("✅ [PiP] mpvController exists, calling togglePlayPause()")
+        print("✅ [PiP] engine exists, calling togglePlayPause()")
 
         // Toggle play/pause using MPV's built-in toggle
-        mpvController.togglePlayPause()
+        engine.togglePlayPause()
 
         print("✅ [PiP] togglePlayPause() called on controller")
 
         // Get current state and update UI
         // Note: We get the state after toggle, so if it was paused it's now playing
-        let isPaused = mpvController.isPaused
+        let isPaused = engine.isPaused
         print("✅ [PiP] Current pause state: \(isPaused), updating UI to isPlaying: \(!isPaused)")
         controlOverlay?.updatePlayPauseState(isPlaying: !isPaused)
     }

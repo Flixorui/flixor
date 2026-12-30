@@ -2,7 +2,7 @@
 //  MPVVideoViewWrapper.swift
 //  FlixorMac
 //
-//  Hosts the MPV video view in an NSViewController so it can be moved into the PiP window
+//  Hosts the video view in an NSViewController so it can be moved into the PiP window
 //
 
 import SwiftUI
@@ -11,13 +11,13 @@ import AppKit
 // MARK: - MPV Video View Wrapper (for PiP support)
 
 struct MPVVideoViewWrapper: NSViewControllerRepresentable {
-    let mpvController: MPVPlayerController
+    let engine: PlaybackEngine
     @Binding var isPiPActive: Bool
     @Binding var mpvPiPViewController: NSViewController?
 
     func makeNSViewController(context: Context) -> NSViewController {
         let viewController = MPVPiPViewController()
-        viewController.mpvController = mpvController
+        viewController.engine = engine
         viewController.isPiPActiveBinding = $isPiPActive
 
         // Store the view controller for PiP control
@@ -30,46 +30,46 @@ struct MPVVideoViewWrapper: NSViewControllerRepresentable {
 
     func updateNSViewController(_ nsViewController: NSViewController, context: Context) {
         if let pipVC = nsViewController as? MPVPiPViewController {
-            pipVC.mpvController = mpvController
+            pipVC.engine = engine
         }
     }
 
     class MPVPiPViewController: NSViewController {
-        var mpvController: MPVPlayerController?
+        var engine: PlaybackEngine?
         var isPiPActiveBinding: Binding<Bool>?
-        private(set) var hostingView: NSHostingView<MPVVideoView>?
+        private(set) var hostingView: NSHostingView<PlayerVideoView>?
 
         override func loadView() {
-            guard let mpvController = mpvController else {
+            guard let engine = engine else {
                 view = NSView()
                 return
             }
 
-            // Create the MPV video view hosting view
-            let hosting = NSHostingView(rootView: MPVVideoView(mpvController: mpvController))
+            // Create the video view hosting view
+            let hosting = NSHostingView(rootView: PlayerVideoView(engine: engine))
             hosting.translatesAutoresizingMaskIntoConstraints = false
             self.hostingView = hosting
             view = hosting
         }
 
-        // Extract the actual MPVNSView from the hosting view hierarchy
-        func getMPVNSView() -> MPVNSView? {
-            // The NSHostingView contains the MPVNSView as a subview
-            return findMPVNSView(in: hostingView)
+        // Extract the actual PlayerVideoHostView from the hosting view hierarchy
+        func getVideoHostView() -> PlayerVideoHostView? {
+            // The NSHostingView contains the PlayerVideoHostView as a subview
+            return findVideoHostView(in: hostingView)
         }
 
-        private func findMPVNSView(in view: NSView?) -> MPVNSView? {
+        private func findVideoHostView(in view: NSView?) -> PlayerVideoHostView? {
             guard let view = view else { return nil }
 
-            // Check if this is the MPVNSView
-            if let mpvView = view as? MPVNSView {
-                return mpvView
+            // Check if this is the PlayerVideoHostView
+            if let hostView = view as? PlayerVideoHostView {
+                return hostView
             }
 
             // Recursively search subviews
             for subview in view.subviews {
-                if let mpvView = findMPVNSView(in: subview) {
-                    return mpvView
+                if let hostView = findVideoHostView(in: subview) {
+                    return hostView
                 }
             }
 

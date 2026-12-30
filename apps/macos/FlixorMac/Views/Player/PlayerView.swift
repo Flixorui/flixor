@@ -156,8 +156,8 @@ struct PlayerView: View {
 
             // Video Player (MPV)
             Group {
-                if let mpvController = viewModel.mpvController {
-                    MPVVideoViewWrapper(mpvController: mpvController, isPiPActive: $isPiPActive, mpvPiPViewController: $mpvPiPViewController)
+                if let playbackEngine = viewModel.playbackEngine {
+                    MPVVideoViewWrapper(engine: playbackEngine, isPiPActive: $isPiPActive, mpvPiPViewController: $mpvPiPViewController)
                         .ignoresSafeArea()
                         .onTapGesture {
                             viewModel.togglePlayPause()

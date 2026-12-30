@@ -151,7 +151,7 @@ enum SubtitleCueParser {
                   let start = parseTimestamp(values[startIndex]),
                   let end = parseTimestamp(values[endIndex]) else { continue }
             let body = values[textIndex]
-                .replacingOccurrences(of: "{[^}]*}", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "\\{[^}]*\\}", with: "", options: .regularExpression)
                 .replacingOccurrences(of: "\\N", with: "\n")
                 .replacingOccurrences(of: "\\n", with: "\n")
                 .replacingOccurrences(of: "\\h", with: " ")

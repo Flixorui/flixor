@@ -24,7 +24,7 @@ Flixor is a modern, cross-platform Plex client that brings a Netflix-like experi
 | Platform | Status | Player |
 |----------|--------|--------|
 | **Web** | Available | HLS.js / DASH.js |
-| **macOS** | Available | MPV (HDR, Dolby Vision) |
+| **macOS** | Available | AetherEngine (HDR, Dolby Vision) |
 | **iOS** | Available | KSPlayer |
 | **Android** | Available | MPV |
 | **tvOS** | In Development | - |
@@ -40,7 +40,7 @@ Flixor is a modern, cross-platform Plex client that brings a Netflix-like experi
 
 ### Playback
 - **Web**: Built-in DASH/HLS player with Picture-in-Picture and subtitle support
-- **macOS**: MPV-powered with HDR, Dolby Vision, and advanced audio passthrough
+- **macOS**: AetherEngine with HDR, Dolby Vision, and Dolby Atmos
 - **Mobile**: Native players with background playback and streaming quality options
 
 ### Integrations
@@ -116,7 +116,7 @@ Open `http://localhost:8080` and sign in with Plex.
 2. Drag Flixor to your Applications folder
 3. Open and sign in with Plex
 
-**Requirements:** macOS 13.0 (Ventura) or later
+**Requirements:** macOS 14.4 (Sonoma) or later
 
 ### iOS / Android
 

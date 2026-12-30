@@ -8,15 +8,27 @@
 import Foundation
 
 extension PlayerViewModel {
+    /// Where the title being loaded should start, nil for the beginning.
+    var startPosition: TimeInterval? {
+        guard !initialSeekApplied else { return nil }
+        var seconds = forcedResumeSeconds ?? TimeInterval(item.viewOffset ?? 0) / 1000.0
+        if seconds <= 2, let s = serverResumeSeconds { seconds = s }
+        return seconds > 2 ? seconds : nil
+    }
+
     func applyInitialSeekIfNeeded() {
         // Runs on file-loaded / duration: a recovered stream is up again.
         clearStreamRecoveryStatusIfLoaded()
         guard !initialSeekApplied else { return }
+        // Until the new stream is loading, this is still the old one talking.
+        guard !isChangingQuality else { return }
         guard duration > 0 else {
             // Duration not available yet, will be called again when duration is set
             return
         }
 
+        // Such an engine opened the file there already.
+        let openedAt = playbackEngine?.startsAtPosition == true ? startPosition : nil
         initialSeekApplied = true
 
         var seconds = forcedResumeSeconds ?? TimeInterval(item.viewOffset ?? 0) / 1000.0
@@ -46,7 +58,9 @@ extension PlayerViewModel {
         }
 
         // Only seek if we have a meaningful offset
-        if seconds > 2 {
+        if let openedAt, abs(openedAt - seconds) < 1 {
+            print("⏩ [Player] Opened at \(Int(openedAt))s")
+        } else if seconds > 2 || openedAt != nil {
             seek(to: seconds)
             print("⏩ [Player] Resuming playback at \(Int(seconds))s")
         } else if seconds == 0 && (item.viewOffset ?? 0) > 0 {
@@ -150,6 +164,9 @@ extension PlayerViewModel {
         progressPercent: Int,
         isFinal: Bool = false
     ) async {
+        #if FLIXOR_PLAYER_TEST
+        if streamItem.id == PlayerTestHarness.itemId { return } // Not something the user watched
+        #endif
         let positionMs = Int(currentTime * 1000)
         let durationMs = Int(duration * 1000)
 

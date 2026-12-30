@@ -10,6 +10,8 @@
 #   --build N        Build number (default: number of commits on HEAD).
 #   --no-notarize    Sign only. Fine for a quick check on this Mac; other Macs warn.
 #   --upload         public only: put the DMG on a draft GitHub release macos-vX.Y.Z.
+#   --fast           personal only: optimize file by file and keep the build folder
+#                    (dist/fast-build). A minute or two instead of 10 or more.
 #   --install        personal only: replace /Applications/FlixorMac.app (quits Flixor).
 #
 # Output: apps/macos/dist/<edition>/  (gitignored)
@@ -43,7 +45,7 @@ setopt null_glob
 
 SCRIPT=${0:A}
 # In a zsh function $0 is the function's name, hence SCRIPT.
-usage() { sed -n '2,39p' "$SCRIPT" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,41p' "$SCRIPT" | sed 's/^# \{0,1\}//'; }
 
 MACOS_DIR=${SCRIPT:h:h}
 REPO_DIR=${MACOS_DIR:h:h}
@@ -58,6 +60,7 @@ BUILD=""
 NOTARIZE=1
 UPLOAD=0
 INSTALL=0
+FAST=0
 
 while (( $# )); do
   case $1 in
@@ -67,6 +70,7 @@ while (( $# )); do
     --no-notarize) NOTARIZE=0 ;;
     --upload) UPLOAD=1 ;;
     --install) INSTALL=1 ;;
+    --fast) FAST=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -80,6 +84,7 @@ warn() { print -P "%F{yellow}warning:%f $1" >&2; }
 [[ -n $EDITION ]] || { usage >&2; exit 2; }
 [[ $EDITION != public && $UPLOAD == 1 ]] && fail "--upload is for the public edition only. The $EDITION edition carries keys and never goes on GitHub."
 [[ $EDITION != personal && $INSTALL == 1 ]] && fail "--install is for the personal edition only."
+[[ $EDITION != personal && $FAST == 1 ]] && fail "--fast is for the personal edition only."
 [[ $UPLOAD == 1 && $NOTARIZE == 0 ]] && fail "--upload needs a notarized build (drop --no-notarize)."
 
 # ---------------------------------------------------------------- checks
@@ -146,7 +151,7 @@ OVERRIDES=$WORK/edition.xcconfig
 if [[ $EDITION != personal ]]; then
   cat > "$OVERRIDES" <<'EOF'
 // Public and friends editions: no Live TV, the plain Info.plist (no App Transport Security exception).
-SWIFT_ACTIVE_COMPILATION_CONDITIONS =
+FLIXOR_EDITION_CONDITIONS =
 FLIXOR_INFOPLIST_FILE = FlixorMac/Info.plist
 EOF
   if [[ $EDITION == friends ]]; then
@@ -156,17 +161,24 @@ else
   print "// Personal edition: Config/Personal.xcconfig (included by Flixor.xcconfig) applies." > "$OVERRIDES"
 fi
 
+DERIVED=$WORK/DerivedData
+FAST_SETTINGS=()
+if (( FAST )); then
+  DERIVED=$MACOS_DIR/dist/fast-build
+  FAST_SETTINGS=(SWIFT_COMPILATION_MODE=singlefile ONLY_ACTIVE_ARCH=YES)
+fi
+
 xcodebuild build \
   -project "$PROJECT" -scheme FlixorMac -configuration Release \
-  -derivedDataPath "$WORK/DerivedData" \
+  -derivedDataPath "$DERIVED" \
   -destination 'platform=macOS,arch=arm64' \
   -xcconfig "$OVERRIDES" \
   MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
-  CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO \
+  CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO $FAST_SETTINGS \
   > "$LOG" 2>&1 || { grep -E "error:" "$LOG" | sort -u | head -20 >&2; fail "Build failed. Full log: $LOG"; }
 echo "Build log: $LOG"
 
-BUILT=$WORK/DerivedData/Build/Products/Release/FlixorMac.app
+BUILT=$DERIVED/Build/Products/Release/FlixorMac.app
 [[ -d $BUILT ]] || fail "Built app not found."
 
 # ---------------------------------------------------------------- edition gate
@@ -275,7 +287,7 @@ if (( UPLOAD )); then
     gh release create "$TAG" "$DIST/$NAME.dmg" "$DIST/$NAME.sha256" \
       --draft --target "$(git -C "$REPO_DIR" rev-parse HEAD)" \
       --title "Flixor for macOS $VERSION" \
-      --notes "Flixor for macOS $VERSION (build $BUILD, $COMMIT). Apple Silicon, macOS 13 or later. Signed and notarized by Apple: open the DMG and drag Flixor to Applications."
+      --notes "Flixor for macOS $VERSION (build $BUILD, $COMMIT). Apple Silicon, macOS 14.4 or later. Signed and notarized by Apple: open the DMG and drag Flixor to Applications."
     echo "Draft release $TAG created: review and publish it on GitHub."
   fi
 fi

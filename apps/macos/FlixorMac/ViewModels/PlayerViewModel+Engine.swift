@@ -111,15 +111,10 @@ extension PlayerViewModel {
         setAspectMode(.zoom)
     }
 
-    /// Pushes `aspectMode`/`zoomStep` to mpv.
+    /// Pushes `aspectMode`/`zoomStep` to the engine.
     func applyAspectMode() {
-        guard let mpv = mpvController else { return }
-        switch aspectMode {
-        case .fit: mpv.applyAspect(panscan: 0, zoomFactor: 1, keepAspect: true)
-        case .fill: mpv.applyAspect(panscan: 1, zoomFactor: 1, keepAspect: true)
-        case .zoom: mpv.applyAspect(panscan: 0, zoomFactor: zoomFactor, keepAspect: true)
-        case .stretch: mpv.applyAspect(panscan: 0, zoomFactor: 1, keepAspect: false)
-        }
+        guard let engine = playbackEngine else { return }
+        engine.applyAspect(aspectMode, zoomFactor: zoomFactor)
     }
 
     // MARK: - Per-file engine state
@@ -129,10 +124,10 @@ extension PlayerViewModel {
     /// with mpv and starts loading subtitle cues / the subtitle hash lookup.
     func applyEngineStateForLoadedFile() {
         registerEngineObserversIfNeeded()
-        // Fit is mpv's default: leave it alone so custom MPV config entries still apply
+        // Every engine starts at Fit
         if aspectMode != .fit { applyAspectMode() }
 
-        if !isSpeedBoostActive, let speed = mpvController?.currentSpeed, speed > 0 {
+        if !isSpeedBoostActive, let speed = playbackEngine?.currentSpeed, speed > 0 {
             // mpv starts at the profile's default speed; keep the UI in sync
             playbackSpeed = Float(speed)
         }

@@ -17,7 +17,7 @@ extension PlayerViewModel {
     func setSubtitleFilterSDH(_ enabled: Bool) {
         subtitleFilterSDH = enabled
         UserDefaults.standard.subtitleFilterSDH = enabled
-        mpvController?.setSubtitleFilterSDH(enabled)
+        playbackEngine?.setSubtitleFilterSDH(enabled)
     }
 
     // MARK: - Cues
@@ -30,9 +30,9 @@ extension PlayerViewModel {
     /// main thread (SRT, WebVTT, ASS/SSA); embedded tracks fall back to cues
     /// observed while playing (`.observedOnly`). Called on track changes.
     func refreshSubtitleCues() {
-        guard let mpv = mpvController else { return }
-        let sid = mpv.getCurrentSubtitleTrack() ?? 0
-        let track = sid > 0 ? mpv.getSubtitleTracks().first(where: { $0.id == sid }) : nil
+        guard let engine = playbackEngine else { return }
+        let sid = engine.getCurrentSubtitleTrack() ?? 0
+        let track = sid > 0 ? engine.getSubtitleTracks().first(where: { $0.id == sid }) : nil
 
         if subtitleCueTrackId != track?.id {
             // Cues shown by the previous track don't belong to this one
@@ -104,13 +104,13 @@ extension PlayerViewModel {
     /// Cues are only collected for embedded tracks (`.observedOnly`): full-file
     /// sources already know every cue, and each shown cue costs mpv reads.
     func updateSubtitleCueObservation() {
-        guard let mpv = mpvController else { return }
+        guard let engine = playbackEngine else { return }
         guard subtitleCueSource == .observedOnly || isLoadingSubtitleCueFile else {
-            mpv.onSubtitleCueShown = nil
+            engine.onSubtitleCueShown = nil
             return
         }
-        guard mpv.onSubtitleCueShown == nil else { return }
-        mpv.onSubtitleCueShown = { [weak self] shown in
+        guard engine.onSubtitleCueShown == nil else { return }
+        engine.onSubtitleCueShown = { [weak self] shown in
             Self.runOnMain { [weak self] in
                 self?.recordShownSubtitleCue(shown)
             }
@@ -123,7 +123,7 @@ extension PlayerViewModel {
     }
 
     /// Records a cue mpv just showed (embedded tracks expose no cue list).
-    func recordShownSubtitleCue(_ shown: MPVShownSubtitleCue) {
+    func recordShownSubtitleCue(_ shown: ShownSubtitleCue) {
         // mpv's sub-start may be in the subtitle timeline or already shifted by
         // sub-delay (depends on the mpv version). The cue appeared "now", so the
         // value closer to the playback time tells which one it is.
@@ -178,7 +178,7 @@ extension PlayerViewModel {
     /// Pick the line that is being spoken right now.
     func syncSubtitle(cueStart: TimeInterval) {
         // Exact position: the throttled `currentTime` can be a quarter second behind.
-        let position = mpvController?.currentTimePosition ?? currentTime
+        let position = playbackEngine?.currentTimePosition ?? currentTime
         let delay = min(3600, max(-3600, position - cueStart))
         setSubtitleDelay((delay * 1000).rounded() / 1000)
     }

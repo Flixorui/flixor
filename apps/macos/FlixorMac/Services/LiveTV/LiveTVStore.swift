@@ -70,6 +70,11 @@ final class LiveTVStore: ObservableObject {
     // MARK: Account
 
     @Published private(set) var account: LiveTVAccount?
+    #if FLIXOR_PLAYER_TEST
+    /// In memory only.
+    func showForTest(_ channel: LiveChannel) { playing = channel }
+    func useTestAccount(_ account: LiveTVAccount) { self.account = account }
+    #endif
     @Published private(set) var guideServer: LiveTVGuideServer?
 
     // MARK: Catalog

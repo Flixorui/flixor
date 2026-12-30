@@ -43,24 +43,17 @@ extension PlayerViewModel {
         cleanupExternalSubtitleFiles()
 
         do {
-            guard let mpvController = self.mpvController else {
-                throw NSError(domain: "PlayerError", code: -1, userInfo: [NSLocalizedDescriptionKey: String(localized: "MPV controller not initialized")])
+            guard let engine = self.playbackEngine else {
+                throw NSError(domain: "PlayerError", code: -1, userInfo: [NSLocalizedDescriptionKey: String(localized: "The player isn’t ready")])
             }
 
-            var waitCount = 0
-            let maxWaitCount = 50
-            while !mpvController.isInitialized && waitCount < maxWaitCount {
-                try await Task.sleep(nanoseconds: 100_000_000)
-                waitCount += 1
-            }
-
-            guard mpvController.isInitialized else {
-                throw NSError(domain: "PlayerError", code: -1, userInfo: [NSLocalizedDescriptionKey: String(localized: "MPV failed to initialize")])
+            guard await engine.waitUntilInitialized() else {
+                throw NSError(domain: "PlayerError", code: -1, userInfo: [NSLocalizedDescriptionKey: String(localized: "The player couldn’t start")])
             }
 
             streamURL = URL(string: streamItem.uri)
             armStreamLoadWatchdog(uri: streamItem.uri)
-            mpvController.loadFile(streamItem.uri, headers: Dictionary(uniqueKeysWithValues: streamItem.headers.map { ($0.name, $0.value) }))
+            engine.loadFile(streamItem.uri, headers: Dictionary(uniqueKeysWithValues: streamItem.headers.map { ($0.name, $0.value) }), startAt: startPosition)
             startProgressTracking()
 
             if isNewTitle {

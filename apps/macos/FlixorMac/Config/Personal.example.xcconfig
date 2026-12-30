@@ -5,7 +5,7 @@
 // Its lineup data is not part of the repo or the app bundle: the export script
 // writes it to ~/Library/Application Support/Flixor/LiveTV/curated-lineup.json.
 
-SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) FLIXOR_LIVE_TV
+FLIXOR_EDITION_CONDITIONS = FLIXOR_LIVE_TV
 
 // Xtream providers and their channel logos are usually plain http, which App
 // Transport Security blocks for URLSession. Personal-Info.plist adds the

@@ -16,23 +16,9 @@ import OpenGL.GL
 import OpenGL.GL3
 import Libmpv
 
-final class XRayFrameSource {
-    struct Frame {
-        let time: Double
-        let image: CGImage
-        /// RGBA, top row first.
-        let pixels: [UInt8]
-        let width: Int
-        let height: Int
-    }
-
-    enum Pump {
-        case frame(Frame)
-        /// A frame was shown but not wanted (between samples).
-        case skipped
-        case idle
-        case ended
-    }
+final class XRayFrameSource: XRayFrameReading {
+    typealias Frame = XRayFrame
+    typealias Pump = XRayPump
 
     static let frameWidth = 960
 
@@ -183,14 +169,10 @@ final class XRayFrameSource {
     var isReady: Bool { mpv != nil && renderContext != nil && glContext != nil && !isShutDown }
 
     /// Opens the player's file with its network options. Blocking.
-    func load(_ options: MPVNetworkLoadOptions) -> Bool {
+    func load(_ options: MediaLoadOptions) -> Bool {
         guard let mpv, isReady else { return false }
         if loadedURL == options.url { return true }
         loadedURL = nil
-        for entry in UserDefaults.standard.getEnabledMpvConfigEntries()
-        where MPVNetworkLoadOptions.networkConfigKeys.contains(entry.key) {
-            mpv_set_property_string(mpv, entry.key, entry.value)
-        }
         mpv_set_property_string(mpv, "tls-verify", options.verifyTLS ? "yes" : "no")
         if let caFile = MPVPlayerController.systemCAFile { mpv_set_property_string(mpv, "tls-ca-file", caFile) }
         if mpv_set_property_string(mpv, "stream-lavf-o", options.reconnectOptions) < 0 {

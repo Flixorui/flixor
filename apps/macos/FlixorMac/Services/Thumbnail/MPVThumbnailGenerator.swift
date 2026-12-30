@@ -2,24 +2,43 @@
 //  MPVThumbnailGenerator.swift
 //  FlixorMac
 //
-//  Coordinates thumbnail generation using self-contained MPV instance
+//  Seek-bar pictures: one at a time, newest request first, cached. A second mpv makes them,
+//  or AetherThumbnailSource when AetherEngine plays.
 //
 
 import Foundation
 import AppKit
 import Combine
 
-/// Manages thumbnail generation for MPV player
+/// Makes the pictures. Used from the generator's work queue only, except `abort()`.
+protocol ThumbnailSource: AnyObject {
+    /// The URL opened by the last successful `loadVideo`.
+    var loadedURL: String? { get }
+    /// Blocking.
+    func loadVideo(options: MediaLoadOptions) -> Bool
+    /// Blocking.
+    func generateThumbnail(at time: Double) -> NSImage?
+    func abort()
+    /// Blocking.
+    func shutdown()
+}
+
+extension ThumbnailMPVPlayer: ThumbnailSource {}
+
+/// Manages thumbnail generation for the player
 class MPVThumbnailGenerator: ObservableObject {
     // MARK: - Properties
 
-    private weak var mpvController: MPVPlayerController?
+    private weak var playbackEngine: PlaybackEngine?
+    private weak var aetherEngine: AetherPlaybackEngine?
+    /// The Plex title playing, whose server may have pictures ready (AetherEngine only).
+    private var plexTitle: PlexThumbnailTitle?
     private let cache = ThumbnailCache(maxSize: MPVThumbnailGenerator.bucketsPerTitle)
     private var debounceTimer: Timer?
     private let debounceInterval: TimeInterval = 0.05 // 50ms
     /// Created on the first hover request and destroyed after `idleTimeout` without
     /// requests, on `shutdown()`, or when this generator goes away. Work queue only.
-    private var thumbnailPlayer: ThumbnailMPVPlayer?
+    private var thumbnailPlayer: ThumbnailSource?
     private var currentVideoURL: String?
     private static let idleTimeout: TimeInterval = 30
     // Work queue only.
@@ -29,7 +48,7 @@ class MPVThumbnailGenerator: ObservableObject {
     // Under generationLock.
     private var isShutDown = false
     /// The live thumbnail instance, so `shutdown()` can abort a wait from main.
-    private var abortablePlayer: ThumbnailMPVPlayer?
+    private var abortablePlayer: ThumbnailSource?
 
     /// The seek bar is split into this many slots; one thumbnail per slot is made and cached.
     static let bucketsPerTitle = 120
@@ -45,8 +64,9 @@ class MPVThumbnailGenerator: ObservableObject {
 
     // MARK: - Initialization
 
-    init(mpvController: MPVPlayerController) {
-        self.mpvController = mpvController
+    init(playbackEngine: PlaybackEngine) {
+        self.playbackEngine = playbackEngine
+        aetherEngine = playbackEngine as? AetherPlaybackEngine
         setupObservers()
     }
 
@@ -66,7 +86,7 @@ class MPVThumbnailGenerator: ObservableObject {
     /// Called by PlayerViewModel when a video file is loaded. Only bookkeeping: the
     /// thumbnail instance opens the file on the first hover request, so it never
     /// competes with the player while the file starts.
-    func onVideoLoaded(url: String) {
+    func onVideoLoaded(url: String, plexTitle: PlexThumbnailTitle? = nil) {
         print("📸 [ThumbnailGenerator] Video loaded")
         if url != currentVideoURL {
             // Slots of the old file must not answer for the new one.
@@ -75,8 +95,10 @@ class MPVThumbnailGenerator: ObservableObject {
             latestGeneration += 1
             cache.clearAll()
             generationLock.unlock()
+            if aetherEngine != nil { workQueue.async { [weak self] in self?.destroyThumbnailPlayer() } }
         }
         currentVideoURL = url
+        self.plexTitle = plexTitle
         isAvailable = true
     }
 
@@ -146,7 +168,7 @@ class MPVThumbnailGenerator: ObservableObject {
     /// Middle of the seek-bar slot `time` falls in, so nearby hover positions share
     /// one thumbnail. Ten-second slots until the duration is known.
     private func bucketTime(for time: Double) -> Double {
-        let duration = mpvController?.currentDuration ?? 0
+        let duration = playbackEngine?.currentDuration ?? 0
         let size = duration > 0 ? max(1, duration / Double(Self.bucketsPerTitle)) : 10
         var bucket = (floor(max(0, time) / size) + 0.5) * size
         if duration > 0 { bucket = min(bucket, max(0, duration - 1)) }
@@ -182,17 +204,14 @@ class MPVThumbnailGenerator: ObservableObject {
 
     // MARK: - Private Methods
 
-    /// The thumbnail instance with the player's current file open, creating it and
-    /// opening the file when needed. Nil while the player is starting or buffering
-    /// (no competing download then), after shutdown, or when the file fails to open.
+    /// The thumbnail instance with the player's current file (`options`) open, creating it
+    /// and opening the file when needed. Nil after shutdown, or when the file fails to open.
     /// Work queue only.
-    private func preparedPlayer() -> ThumbnailMPVPlayer? {
+    private func preparedPlayer(_ options: MediaLoadOptions?, plexTitle: PlexThumbnailTitle?) -> ThumbnailSource? {
         generationLock.lock()
         let shutDown = isShutDown
         generationLock.unlock()
-        guard !shutDown, let controller = mpvController,
-              controller.allowsBackgroundNetworkLoads,
-              let options = controller.currentLoadOptions else { return nil }
+        guard !shutDown, let options else { return nil }
 
         if let player = thumbnailPlayer, player.loadedURL == options.url {
             return player
@@ -201,7 +220,9 @@ class MPVThumbnailGenerator: ObservableObject {
         if failedLoadURL == options.url, CFAbsoluteTimeGetCurrent() - failedLoadTime < Self.idleTimeout {
             return nil
         }
-        let player = thumbnailPlayer ?? ThumbnailMPVPlayer()
+        let player = thumbnailPlayer
+            ?? aetherEngine.map { AetherThumbnailSource(engine: $0, plexTitle: plexTitle) }
+            ?? ThumbnailMPVPlayer()
         thumbnailPlayer = player
         generationLock.lock()
         abortablePlayer = player
@@ -259,6 +280,10 @@ class MPVThumbnailGenerator: ObservableObject {
         let requestFileGeneration = fileGeneration
         generationLock.unlock()
 
+        // Read here, on main. None while the player is starting or buffering: no competing download then.
+        let options = playbackEngine?.allowsBackgroundNetworkLoads == true ? playbackEngine?.currentLoadOptions : nil
+        let plexTitle = plexTitle
+
         // One at a time, off the main thread
         workQueue.async { [weak self] in
             guard let self = self else {
@@ -282,7 +307,7 @@ class MPVThumbnailGenerator: ObservableObject {
             // Idle time counts from the end of the last piece of work.
             defer { self.scheduleIdleTeardown() }
             // Use our self-contained thumbnail player
-            guard let player = self.preparedPlayer(), let image = player.generateThumbnail(at: time) else {
+            guard let player = self.preparedPlayer(options, plexTitle: plexTitle), let image = player.generateThumbnail(at: time) else {
                 DispatchQueue.main.async {
                     completion(nil)
                 }

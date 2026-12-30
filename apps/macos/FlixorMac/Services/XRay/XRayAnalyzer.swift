@@ -2,13 +2,49 @@
 //  XRayAnalyzer.swift
 //  FlixorMac
 //
-//  The worker behind X-Ray: on its own low-priority thread it drives the hidden player,
+//  The worker behind X-Ray: on its own low-priority thread it drives a second reader of the file,
 //  samples two frames a second, finds and matches faces, and sends finished shots back
 //  to XRayController on the main thread. The controller decides where it works and
 //  when it rests (`update`).
 //
 
+import CoreGraphics
 import Foundation
+
+/// One small picture of the film.
+struct XRayFrame {
+    let time: Double
+    let image: CGImage
+    /// RGBA, top row first.
+    let pixels: [UInt8]
+    let width: Int
+    let height: Int
+}
+
+enum XRayPump {
+    case frame(XRayFrame)
+    /// A frame was shown but not wanted (between samples).
+    case skipped
+    case idle
+    case ended
+}
+
+/// Reads the player's file a second time, forwards. Used from the analyser's thread only,
+/// except `abort()`.
+protocol XRayFrameReading: AnyObject {
+    var isReady: Bool { get }
+    var loadedURL: String? { get }
+    /// Opens the player's file. Blocking.
+    func load(_ options: MediaLoadOptions) -> Bool
+    func seek(to time: Double)
+    func setPaused(_ paused: Bool)
+    func setSpeed(_ speed: Double)
+    /// Waits for the next frame, and hands it over when `wants(time)` says so.
+    func pump(timeout: Double, wants: (Double) -> Bool) -> XRayPump
+    func abort()
+    /// Blocking; never on main.
+    func shutdown()
+}
 
 final class XRayAnalyzer {
     struct Delivery {
@@ -23,19 +59,22 @@ final class XRayAnalyzer {
     static let sampleInterval: Double = 0.5
 
     private let lock = NSLock()
-    private var options: MPVNetworkLoadOptions?
+    private var options: MediaLoadOptions?
     private var shouldRun = false
     private var pendingSeek: Double?
     private var speed: Double = 4
     private var stopped = false
-    private var source: XRayFrameSource?
+    private var source: XRayFrameReading?
 
     private let untimed: Bool
     private let matcher: XRayMatcher
+    private let makeSource: () -> XRayFrameReading
     private let deliver: (Delivery) -> Void
 
     /// `deliver` is called on the worker thread, in order.
-    init(castRefs: [Int: [[Float]]], untimed: Bool, deliver: @escaping (Delivery) -> Void) {
+    /// `makeSource` makes the reader, on the worker thread; a hidden mpv when nil.
+    init(castRefs: [Int: [[Float]]], untimed: Bool, makeSource: (() -> XRayFrameReading)? = nil, deliver: @escaping (Delivery) -> Void) {
+        self.makeSource = makeSource ?? { XRayFrameSource(untimed: untimed) }
         self.matcher = XRayMatcher(castRefs: castRefs)
         self.untimed = untimed
         self.deliver = deliver
@@ -49,7 +88,7 @@ final class XRayAnalyzer {
     }
 
     /// Where and whether to work. Any thread.
-    func update(options: MPVNetworkLoadOptions?, run: Bool, seekTo: Double?, speed: Double) {
+    func update(options: MediaLoadOptions?, run: Bool, seekTo: Double?, speed: Double) {
         lock.lock()
         self.options = options
         shouldRun = run
@@ -74,7 +113,7 @@ final class XRayAnalyzer {
             send(Delivery(failed: "face model missing"))
             return
         }
-        let source = XRayFrameSource(untimed: untimed)
+        let source = makeSource()
         lock.lock()
         self.source = source
         let stoppedEarly = stopped

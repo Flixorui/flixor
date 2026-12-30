@@ -7,6 +7,17 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		AE7A0E00000000000000000B /* PlexThumbnailIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE7A0E00000000000000000A /* PlexThumbnailIndex.swift */; };
+		AE7A0E000000000000000009 /* AetherStills.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE7A0E000000000000000008 /* AetherStills.swift */; };
+		AE7A0E000000000000000007 /* AetherEngine-Licences.txt in Resources */ = {isa = PBXBuildFile; fileRef = AE7A0E000000000000000006 /* AetherEngine-Licences.txt */; };
+		243D3D48463FD76DBB2A150B /* PlexStreamSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 793A8258D3C52ADA1BE22192 /* PlexStreamSession.swift */; };
+		1B370581738629B9284E1BA0 /* ASSRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB759A2E79F448563AA92144 /* ASSRenderer.swift */; };
+		BFB0966A7ACA247D32E3EB49 /* SubtitleOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F647CBB021CB561581F4E00C /* SubtitleOverlayView.swift */; };
+		1348A1A1620FBF9DF7698F8A /* AetherPlaybackEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCA7BF23A45EF812F46AFE2B /* AetherPlaybackEngine.swift */; };
+		AE7A0E000000000000000001 /* FlixorAether in Frameworks */ = {isa = PBXBuildFile; productRef = AE7A0E000000000000000002 /* FlixorAether */; };
+		AE7A0E000000000000000004 /* FlixorAether in Embed Frameworks */ = {isa = PBXBuildFile; productRef = AE7A0E000000000000000002 /* FlixorAether */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		4FED2BDFFDD7951F365DFEF4 /* PlayerTestHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A94F3FD32F476A905CC99E /* PlayerTestHarness.swift */; };
+		F5B0008A4F556408447B5844 /* PlaybackEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E44B70033F50127749677C4 /* PlaybackEngine.swift */; };
 		8E443960F93460C78659008E /* XRayPlayerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 855A9184AC1A4247B54E7DE3 /* XRayPlayerViews.swift */; };
 		04F7EF47654C54ED31598EE9 /* PlayerViewModel+XRay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C5EEDC504C19C843BA783EC /* PlayerViewModel+XRay.swift */; };
 		4317FD81003C7D5480556613 /* SFace.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = 8A91C6BDF3E5599A72AFACDC /* SFace.mlpackage */; };
@@ -227,8 +238,6 @@
 		0509E7C9F208A6B61049105C /* PerformanceStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CB1C29CA6CFB52E468383D8 /* PerformanceStats.swift */; };
 		1D92310802A81DB458745014 /* ProfileAvatarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46B9A47EEF39400D55626597 /* ProfileAvatarView.swift */; };
 		273B64120BC7ED3EECB25980 /* DownloadStorageService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6C5B29F24719D51B9C29264 /* DownloadStorageService.swift */; };
-		3A70BC76DBA52951CA9C3605 /* MpvConfigView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC5CC48F0840B10DB094145A /* MpvConfigView.swift */; };
-		3B374BB0581072BF2FDC1C78 /* MpvConfigModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 234624854A3AE7BEDC53EB9A /* MpvConfigModels.swift */; };
 		3C76EFC4102D71E4F8EB7485 /* PlayerSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9911C3B9537F9629E5086F4A /* PlayerSettingsView.swift */; };
 		485E86E1490854741ABF2104 /* ProfileSelectView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B54CEB421DB505DF6CAC5D90 /* ProfileSelectView.swift */; };
 		4C4EB5599C5763F7B6381FFC /* CollectionRowsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89419B4257304E4E31113CDA /* CollectionRowsSettingsView.swift */; };
@@ -385,7 +394,30 @@
 		0FEABA8ED54F1C180E3AD571 /* ImageViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3175DF7CF3233A3A12B9512 /* ImageViewer.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXCopyFilesBuildPhase section */
+		AE7A0E000000000000000005 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				AE7A0E000000000000000004 /* FlixorAether in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		AE7A0E00000000000000000A /* PlexThumbnailIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlexThumbnailIndex.swift; sourceTree = "<group>"; };
+		AE7A0E000000000000000008 /* AetherStills.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Player/AetherStills.swift; sourceTree = "<group>"; };
+		AE7A0E000000000000000006 /* AetherEngine-Licences.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = "AetherEngine-Licences.txt"; path = "../tvos/FlixorTV/Stage/Player/AetherEngine-Licences.txt"; sourceTree = SOURCE_ROOT; };
+		793A8258D3C52ADA1BE22192 /* PlexStreamSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Player/PlexStreamSession.swift; sourceTree = "<group>"; };
+		AB759A2E79F448563AA92144 /* ASSRenderer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Player/ASSRenderer.swift; sourceTree = "<group>"; };
+		F647CBB021CB561581F4E00C /* SubtitleOverlayView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Player/SubtitleOverlayView.swift; sourceTree = "<group>"; };
+		BCA7BF23A45EF812F46AFE2B /* AetherPlaybackEngine.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Player/AetherPlaybackEngine.swift; sourceTree = "<group>"; };
+		D0A94F3FD32F476A905CC99E /* PlayerTestHarness.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ../App/PlayerTestHarness.swift; sourceTree = "<group>"; };
+		3E44B70033F50127749677C4 /* PlaybackEngine.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Player/PlaybackEngine.swift; sourceTree = "<group>"; };
 		855A9184AC1A4247B54E7DE3 /* XRayPlayerViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = XRayPlayerViews.swift; sourceTree = "<group>"; };
 		6C5EEDC504C19C843BA783EC /* PlayerViewModel+XRay.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "PlayerViewModel+XRay.swift"; sourceTree = "<group>"; };
 		8A91C6BDF3E5599A72AFACDC /* SFace.mlpackage */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.mlpackage; path = XRay/SFace.mlpackage; sourceTree = "<group>"; };
@@ -605,7 +637,6 @@
 		9BD71E13B97181AE679A0E07 /* DetailsViewModel+Episodes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "DetailsViewModel+Episodes.swift"; sourceTree = "<group>"; };
 		F1A0C0DE0000000000000001 /* Flixor.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/Flixor.xcconfig; sourceTree = "<group>"; };
 		F1A0C0DE0000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		234624854A3AE7BEDC53EB9A /* MpvConfigModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MpvConfigModels.swift; path = MpvConfigModels.swift; sourceTree = "<group>"; };
 		24D1F05E6981A2EDAFAC5859 /* PinEntryView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PinEntryView.swift; sourceTree = "<group>"; };
 		28F2733407E54826B6E93AC2 /* subtitles.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = subtitles.png; sourceTree = "<group>"; };
 		2C8C098BA66E3B1327863916 /* DownloadFileService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DownloadFileService.swift; path = Downloads/DownloadFileService.swift; sourceTree = "<group>"; };
@@ -738,7 +769,6 @@
 		D4BBF226E4D1FFC47369CF00 /* DownloadModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DownloadModels.swift; sourceTree = "<group>"; };
 		D5ACF60CF7141B291B519FA5 /* DownloadsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DownloadsView.swift; path = Downloads/DownloadsView.swift; sourceTree = "<group>"; };
 		DB41AA1177EF05D19E278916 /* ServerSelectView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ServerSelectView.swift; sourceTree = "<group>"; };
-		DC5CC48F0840B10DB094145A /* MpvConfigView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MpvConfigView.swift; path = MpvConfigView.swift; sourceTree = "<group>"; };
 		E059C76C45BC6B2E47E6D5D9 /* LogsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LogsView.swift; sourceTree = "<group>"; };
 		F156FB11282DDE8678B19A78 /* EndpointSelectView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EndpointSelectView.swift; sourceTree = "<group>"; };
 		F5602C0E02D02A79ABE8837A /* TrackPreferenceService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TrackPreferenceService.swift; path = TrackPreferenceService.swift; sourceTree = "<group>"; };
@@ -769,6 +799,7 @@
 				C8B8094E2F1CD3E0009BFDA0 /* MPVKit-GPL in Frameworks */,
 				C8B8094D2F1CD3E0009BFDA0 /* YouTubePlayerKit in Frameworks */,
 				FKBF0001 /* FlixorKit in Frameworks */,
+				AE7A0E000000000000000001 /* FlixorAether in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -841,6 +872,7 @@
 				C8D602AB2E990765002C9348 /* BGRAImageReader.swift */,
 				C8D602AC2E990765002C9348 /* MPVThumbnailGenerator.swift */,
 				C8D602AD2E990765002C9348 /* ThumbnailCache.swift */,
+				AE7A0E00000000000000000A /* PlexThumbnailIndex.swift */,
 				C8D602B22E990765002C9348 /* ThumbnailMPVPlayer.swift */,
 			);
 			path = Thumbnail;
@@ -903,7 +935,6 @@
 				B170 /* MDBListRatings.swift */,
 				B171 /* OverseerrModels.swift */,
 				7CB1C29CA6CFB52E468383D8 /* PerformanceStats.swift */,
-				234624854A3AE7BEDC53EB9A /* MpvConfigModels.swift */,
 				D4BBF226E4D1FFC47369CF00 /* DownloadModels.swift */,
 				352727273D2B5B9744735964 /* LiveTV */,
 			);
@@ -1019,6 +1050,13 @@
 				10077608DB70CA8CC72E3CB8 /* XRayFaceEngine.swift */,
 				A2247B616185144A7597893B /* XRayCore.swift */,
 				F1A11797CEB22A3F35A5A437 /* XRayStore.swift */,
+				793A8258D3C52ADA1BE22192 /* PlexStreamSession.swift */,
+				AE7A0E000000000000000008 /* AetherStills.swift */,
+				AB759A2E79F448563AA92144 /* ASSRenderer.swift */,
+				F647CBB021CB561581F4E00C /* SubtitleOverlayView.swift */,
+				BCA7BF23A45EF812F46AFE2B /* AetherPlaybackEngine.swift */,
+				D0A94F3FD32F476A905CC99E /* PlayerTestHarness.swift */,
+				3E44B70033F50127749677C4 /* PlaybackEngine.swift */,
 				0244D2AD5383FCD723C8E714 /* XRayFrameSource.swift */,
 				735178AD3BE9B8A81E7BB86D /* XRayAnalyzer.swift */,
 				99B9D4489707DECD296E3086 /* XRayController.swift */,
@@ -1215,7 +1253,6 @@
 				STF009 /* StremioSettingsView.swift */,
 				STF010 /* StremioAddonsView.swift */,
 				9911C3B9537F9629E5086F4A /* PlayerSettingsView.swift */,
-				DC5CC48F0840B10DB094145A /* MpvConfigView.swift */,
 				E059C76C45BC6B2E47E6D5D9 /* LogsView.swift */,
 				89419B4257304E4E31113CDA /* CollectionRowsSettingsView.swift */,
 			);
@@ -1385,6 +1422,7 @@
 			isa = PBXGroup;
 			children = (
 				7A10CA7A1065000000000001 /* Localizable.xcstrings */,
+				AE7A0E000000000000000006 /* AetherEngine-Licences.txt */,
 				B053 /* replay10.svg */,
 				B054 /* forward10.svg */,
 				B055 /* replay10.png */,
@@ -1453,6 +1491,7 @@
 				E002 /* Sources */,
 				C001 /* Frameworks */,
 				E003 /* Resources */,
+				AE7A0E000000000000000005 /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
@@ -1463,6 +1502,7 @@
 				FKPD0001 /* FlixorKit */,
 				YTPD0001 /* YouTubePlayerKit */,
 				MPVD0001 /* MPVKit-GPL */,
+				AE7A0E000000000000000002 /* FlixorAether */,
 			);
 			productName = FlixorMac;
 			productReference = B999 /* FlixorMac.app */;
@@ -1494,6 +1534,7 @@
 			mainGroup = D001;
 			packageReferences = (
 				FKPR0001 /* XCLocalSwiftPackageReference "FlixorKit" */,
+				AE7A0E000000000000000003 /* XCLocalSwiftPackageReference "../tvos/Packages/FlixorAether" */,
 				YTPK0001 /* XCRemoteSwiftPackageReference "YouTubePlayerKit" */,
 				MPVK0001 /* XCRemoteSwiftPackageReference "MPVKit" */,
 			);
@@ -1514,6 +1555,7 @@
 				A031 /* Assets.xcassets in Resources */,
 				F1C01C0A0000000000000002 /* AppIcon.icon in Resources */,
 				7A10CA7A1065000000000002 /* Localizable.xcstrings in Resources */,
+				AE7A0E000000000000000007 /* AetherEngine-Licences.txt in Resources */,
 				A053 /* replay10.svg in Resources */,
 				A054 /* forward10.svg in Resources */,
 				A055 /* replay10.png in Resources */,
@@ -1580,6 +1622,13 @@
 				80798964AAEB9B84567CD347 /* XRayFaceEngine.swift in Sources */,
 				25F3CE47A59D1E6098AE3B85 /* XRayCore.swift in Sources */,
 				DA44C70F8FC9D344FB14B171 /* XRayStore.swift in Sources */,
+				243D3D48463FD76DBB2A150B /* PlexStreamSession.swift in Sources */,
+				AE7A0E000000000000000009 /* AetherStills.swift in Sources */,
+				1B370581738629B9284E1BA0 /* ASSRenderer.swift in Sources */,
+				BFB0966A7ACA247D32E3EB49 /* SubtitleOverlayView.swift in Sources */,
+				1348A1A1620FBF9DF7698F8A /* AetherPlaybackEngine.swift in Sources */,
+				4FED2BDFFDD7951F365DFEF4 /* PlayerTestHarness.swift in Sources */,
+				F5B0008A4F556408447B5844 /* PlaybackEngine.swift in Sources */,
 				74485A5A4618E61482C40DE3 /* XRayFrameSource.swift in Sources */,
 				3D13ADB88BE4B7EF782D5E01 /* XRayAnalyzer.swift in Sources */,
 				96A3494298AF8A4B5B7344CC /* XRayController.swift in Sources */,
@@ -1778,6 +1827,7 @@
 				C8D602AE2E990765002C9348 /* BGRAImageReader.swift in Sources */,
 				C8D602AF2E990765002C9348 /* MPVThumbnailGenerator.swift in Sources */,
 				C8D602B02E990765002C9348 /* ThumbnailCache.swift in Sources */,
+				AE7A0E00000000000000000B /* PlexThumbnailIndex.swift in Sources */,
 				C8D602B12E990765002C9348 /* ThumbnailMPVPlayer.swift in Sources */,
 				A006 /* APIClient.swift in Sources */,
 				A008 /* SessionManager.swift in Sources */,
@@ -1865,8 +1915,6 @@
 				8CAEF6116645785A9605C460 /* PerformanceOverlayView.swift in Sources */,
 				3C76EFC4102D71E4F8EB7485 /* PlayerSettingsView.swift in Sources */,
 				5141864342A197A67CBC0DEA /* TrackPreferenceService.swift in Sources */,
-				3B374BB0581072BF2FDC1C78 /* MpvConfigModels.swift in Sources */,
-				3A70BC76DBA52951CA9C3605 /* MpvConfigView.swift in Sources */,
 				6A22C3A3C46B60883309776E /* ServerSelectView.swift in Sources */,
 				9D82BB3DA6029E023449A907 /* EndpointSelectView.swift in Sources */,
 				D593D818FCF559C1912E8893 /* ServerEndpointFlowView.swift in Sources */,
@@ -1953,7 +2001,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.4;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -2010,7 +2058,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.4;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = macosx;
@@ -2140,6 +2188,10 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
+		AE7A0E000000000000000003 /* XCLocalSwiftPackageReference "../tvos/Packages/FlixorAether" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../tvos/Packages/FlixorAether;
+		};
 		FKPR0001 /* XCLocalSwiftPackageReference "FlixorKit" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = ../../shared/FlixorKit;
@@ -2166,6 +2218,11 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		AE7A0E000000000000000002 /* FlixorAether */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AE7A0E000000000000000003 /* XCLocalSwiftPackageReference "../tvos/Packages/FlixorAether" */;
+			productName = FlixorAether;
+		};
 		FKPD0001 /* FlixorKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = FKPR0001 /* XCLocalSwiftPackageReference "FlixorKit" */;

@@ -36,7 +36,7 @@ struct LiveTVPlayerView: View {
         ZStack {
             Color.black
             if let controller = player.controller {
-                MPVVideoViewWrapper(mpvController: controller, isPiPActive: $isPiPActive, mpvPiPViewController: $mpvPiPViewController)
+                MPVVideoViewWrapper(engine: controller, isPiPActive: $isPiPActive, mpvPiPViewController: $mpvPiPViewController)
                     .onTapGesture(count: 2) { toggleFullScreen() }
                     .onTapGesture { panel != .none ? (panel = .none) : toggleOverlay() }
             }
@@ -519,7 +519,7 @@ struct LiveTVTracksPanel: View {
             .frame(maxWidth: .infinity, alignment: .leading).padding(DS.Space.s10)
     }
 
-    static func name(_ track: MPVTrack, kind: String) -> String {
+    static func name(_ track: PlayerTrack, kind: String) -> String {
         let parts = [track.title, track.lang?.uppercased()].compactMap { $0 }.filter { !$0.isEmpty }
         return parts.isEmpty ? "\(kind) \(track.id)" : parts.joined(separator: " · ")
     }

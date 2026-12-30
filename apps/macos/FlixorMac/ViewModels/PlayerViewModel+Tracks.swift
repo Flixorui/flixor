@@ -17,14 +17,14 @@ extension PlayerViewModel {
         subtitleFontSize = size
         subtitleAppearance.fontSize = size
         ProfileSettings.shared.subtitleFontSize = size
-        mpvController?.setSubtitleFontSize(size)
+        playbackEngine?.changeSubtitleStyle(.fontSize(size))
     }
 
     func setSubtitleBorderSize(_ size: Double) {
         subtitleBorderSize = size
         subtitleAppearance.borderSize = size
         ProfileSettings.shared.subtitleBorderSize = size
-        mpvController?.setSubtitleBorderSize(size)
+        playbackEngine?.changeSubtitleStyle(.borderSize(size))
     }
 
     /// Background box opacity 0...1 (0 = no box).
@@ -33,20 +33,20 @@ extension PlayerViewModel {
         subtitleBackgroundOpacity = clamped
         subtitleAppearance.backgroundOpacity = clamped
         ProfileSettings.shared.subtitleBackgroundOpacity = clamped
-        mpvController?.setSubtitleBackground(color: subtitleAppearance.backgroundColor, opacity: clamped)
+        playbackEngine?.changeSubtitleStyle(.background(color: subtitleAppearance.backgroundColor, opacity: clamped))
     }
 
     /// Font family name ("" = default sans-serif).
     func setSubtitleFont(_ family: String) {
         subtitleAppearance.fontName = family
         UserDefaults.standard.subtitleFontName = family
-        mpvController?.setSubtitleFont(family)
+        playbackEngine?.changeSubtitleStyle(.font(family))
     }
 
     func setSubtitleBold(_ bold: Bool) {
         subtitleAppearance.bold = bold
         UserDefaults.standard.subtitleBold = bold
-        mpvController?.setSubtitleBold(bold)
+        playbackEngine?.changeSubtitleStyle(.bold(bold))
     }
 
     /// Vertical position, mpv `sub-pos` (0 = top ... 100 = bottom).
@@ -54,28 +54,28 @@ extension PlayerViewModel {
         let clamped = min(150, max(0, position))
         subtitleAppearance.position = clamped
         UserDefaults.standard.subtitlePosition = clamped
-        mpvController?.setSubtitlePosition(clamped)
+        playbackEngine?.changeSubtitleStyle(.position(clamped))
     }
 
     /// Text colour as "#RRGGBB".
     func setSubtitleTextColor(_ hex: String) {
         subtitleAppearance.textColor = hex
         UserDefaults.standard.subtitleTextColor = hex
-        mpvController?.setSubtitleColor(hex)
+        playbackEngine?.changeSubtitleStyle(.textColor(hex))
     }
 
     /// Outline colour as "#RRGGBB".
     func setSubtitleBorderColor(_ hex: String) {
         subtitleAppearance.borderColor = hex
         UserDefaults.standard.subtitleBorderColor = hex
-        mpvController?.setSubtitleBorderColor(hex)
+        playbackEngine?.changeSubtitleStyle(.borderColor(hex))
     }
 
     /// Background box colour as "#RRGGBB" (visible when the opacity is above 0).
     func setSubtitleBackgroundColor(_ hex: String) {
         subtitleAppearance.backgroundColor = hex
         UserDefaults.standard.subtitleBackgroundColor = hex
-        mpvController?.setSubtitleBackground(color: hex, opacity: subtitleAppearance.backgroundOpacity)
+        playbackEngine?.changeSubtitleStyle(.background(color: hex, opacity: subtitleAppearance.backgroundOpacity))
     }
 
     /// Replaces the whole appearance (e.g. a preset or "reset"), saves and applies it.
@@ -100,15 +100,15 @@ extension PlayerViewModel {
         subtitleFontSize = appearance.fontSize
         subtitleBorderSize = appearance.borderSize
         subtitleBackgroundOpacity = appearance.backgroundOpacity
-        mpvController?.applySubtitleAppearance(appearance)
+        playbackEngine?.applySubtitleAppearance(appearance)
     }
 
     /// Called on every file-loaded: subtitle appearance + SDH filter, then the
     /// rest of the per-file engine state (aspect, speed sync, subtitle cues/hash).
     func applySubtitleStyling() {
         applySubtitleAppearanceFromDefaults()
-        // Off is mpv's default: leave it alone so a custom MPV config entry still applies
-        if subtitleFilterSDH { mpvController?.setSubtitleFilterSDH(true) }
+        // Every engine starts with this off
+        if subtitleFilterSDH { playbackEngine?.setSubtitleFilterSDH(true) }
         applyEngineStateForLoadedFile()
     }
 
@@ -116,13 +116,13 @@ extension PlayerViewModel {
 
     func setAudioDelay(_ seconds: Double) {
         audioDelay = seconds
-        mpvController?.setAudioDelay(seconds)
+        playbackEngine?.setAudioDelay(seconds)
         print("🔊 [Player] Audio delay set to \(seconds)s")
     }
 
     func setSubtitleDelay(_ seconds: Double) {
         subtitleDelay = seconds
-        mpvController?.setSubtitleDelay(seconds)
+        playbackEngine?.setSubtitleDelay(seconds)
         print("💬 [Player] Subtitle delay set to \(seconds)s")
     }
 
@@ -135,15 +135,15 @@ extension PlayerViewModel {
 
     /// Load available audio and subtitle tracks (MPV only)
     func loadTracks() {
-        guard let mpv = mpvController else {
+        guard let engine = playbackEngine else {
             return
         }
 
-        availableAudioTracks = mpv.getAudioTracks()
-        let subtitleTracks = mpv.getSubtitleTracks()
+        availableAudioTracks = engine.getAudioTracks()
+        let subtitleTracks = engine.getSubtitleTracks()
         availableSubtitleTracks = subtitleTracks.filter { !$0.external }
-        currentAudioTrackId = mpv.getCurrentAudioTrack()
-        currentSubtitleTrackId = mpv.getCurrentSubtitleTrack()
+        currentAudioTrackId = engine.getCurrentAudioTrack()
+        currentSubtitleTrackId = engine.getCurrentSubtitleTrack()
 
         print("🎵 [Player] Loaded \(availableAudioTracks.count) audio tracks")
         print("💬 [Player] Loaded \(subtitleTracks.count) subtitle tracks")
@@ -159,7 +159,7 @@ extension PlayerViewModel {
             print("💬 [Player] Subtitles enabled by preference, track: \(currentSubtitleTrackId ?? -1)")
         } else {
             // User prefers subtitles off - disable them
-            mpv.disableSubtitles()
+            engine.disableSubtitles()
             currentSubtitleTrackId = nil
             print("💬 [Player] Subtitles disabled by preference")
         }
@@ -168,12 +168,12 @@ extension PlayerViewModel {
     /// Picks up track changes mpv reports after loading (external subtitles added,
     /// selection changed) without re-applying preferences, which `loadTracks` does.
     func refreshTrackListsFromEngine() {
-        guard let mpv = mpvController else { return }
+        guard let engine = playbackEngine else { return }
         let previousSubtitle = currentSubtitleTrackId
-        availableAudioTracks = mpv.getAudioTracks()
-        availableSubtitleTracks = mpv.getSubtitleTracks().filter { !$0.external }
-        currentAudioTrackId = mpv.getCurrentAudioTrack()
-        currentSubtitleTrackId = mpv.getCurrentSubtitleTrack()
+        availableAudioTracks = engine.getAudioTracks()
+        availableSubtitleTracks = engine.getSubtitleTracks().filter { !$0.external }
+        currentAudioTrackId = engine.getCurrentAudioTrack()
+        currentSubtitleTrackId = engine.getCurrentSubtitleTrack()
         if currentSubtitleTrackId != previousSubtitle {
             refreshSubtitleCues()
         }
@@ -183,11 +183,11 @@ extension PlayerViewModel {
     /// - Parameter remember: Save the track's language for this title/show
     ///   ("Remember Track Selection"). Pass `false` for automatic selection.
     func setAudioTrack(_ trackId: Int, remember: Bool = true) {
-        guard let mpv = mpvController else {
+        guard let engine = playbackEngine else {
             return
         }
 
-        mpv.setAudioTrack(trackId)
+        engine.setAudioTrack(trackId)
         currentAudioTrackId = trackId
 
         if remember, let lang = availableAudioTracks.first(where: { $0.id == trackId })?.lang, !lang.isEmpty {
@@ -200,11 +200,11 @@ extension PlayerViewModel {
 
     /// Set subtitle track (MPV only)
     func setSubtitleTrack(_ trackId: Int, remember: Bool = true) {
-        guard let mpv = mpvController else {
+        guard let engine = playbackEngine else {
             return
         }
 
-        mpv.setSubtitleTrack(trackId)
+        engine.setSubtitleTrack(trackId)
         currentSubtitleTrackId = trackId
 
         if remember, let lang = availableSubtitleTracks.first(where: { $0.id == trackId })?.lang, !lang.isEmpty {
@@ -219,11 +219,11 @@ extension PlayerViewModel {
 
     /// Disable subtitles (MPV only)
     func disableSubtitles() {
-        guard let mpv = mpvController else {
+        guard let engine = playbackEngine else {
             return
         }
 
-        mpv.disableSubtitles()
+        engine.disableSubtitles()
         currentSubtitleTrackId = nil
         selectedExternalSubtitleId = nil
         subtitlesEnabled = false  // Remember that user wants subtitles off
@@ -258,7 +258,7 @@ extension PlayerViewModel {
     /// - Returns: Which track types were set from a remembered choice.
     @discardableResult
     func applyRememberedTrackPreferences() -> (audio: Bool, subtitle: Bool) {
-        guard let mpv = mpvController else { return (false, false) }
+        guard let engine = playbackEngine else { return (false, false) }
         let service = TrackPreferenceService.shared
         var applied: (audio: Bool, subtitle: Bool) = (false, false)
 
@@ -275,10 +275,10 @@ extension PlayerViewModel {
             tracks: subtitleTracks, mediaId: item.id, seriesId: trackPreferenceSeriesId, includeGlobal: false
         ) {
             if trackId == -1 {
-                mpv.disableSubtitles()
+                engine.disableSubtitles()
                 currentSubtitleTrackId = nil
             } else if trackId != currentSubtitleTrackId {
-                mpv.setSubtitleTrack(trackId)
+                engine.setSubtitleTrack(trackId)
                 currentSubtitleTrackId = trackId
             }
             applied.subtitle = true
@@ -376,7 +376,7 @@ extension PlayerViewModel {
 
         // "Subtitles off" wins over automatic selection, same as Plex.
         if subtitlesTurnedOff {
-            mpvController?.disableSubtitles()
+            playbackEngine?.disableSubtitles()
             currentSubtitleTrackId = nil
             refreshSubtitleCues()
             return
@@ -411,7 +411,7 @@ extension PlayerViewModel {
     }
 
     /// Best audio track for a language code (region variants and ISO 639-1/-2 aware).
-    func preferredAudioTrack(language: String) -> MPVTrack? {
+    func preferredAudioTrack(language: String) -> PlayerTrack? {
         LanguageMatcher.bestMatch(
             in: availableAudioTracks,
             preference: language,
@@ -424,7 +424,7 @@ extension PlayerViewModel {
     /// Best embedded subtitle track for the preferred subtitle language; forced
     /// (signs-only) tracks only when nothing else matches. With no preference
     /// set, the first track (previous behaviour).
-    func preferredInternalSubtitleTrack() -> MPVTrack? {
+    func preferredInternalSubtitleTrack() -> PlayerTrack? {
         let preferredLanguage = UserDefaults.standard.preferredSubtitleLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !preferredLanguage.isEmpty else { return availableSubtitleTracks.first }
         return LanguageMatcher.bestMatch(
@@ -452,7 +452,7 @@ extension PlayerViewModel {
 
     /// - Parameter remember: Save this as the user's choice. Pass `false` for automatic selection.
     func attachExternalSubtitle(_ subtitle: StremioSubtitleCandidate, remember: Bool = true) async throws {
-        guard let mpv = mpvController else { throw NSError(domain: "PlayerError", code: -1, userInfo: [NSLocalizedDescriptionKey: String(localized: "MPV controller unavailable")]) }
+        guard let engine = playbackEngine else { throw NSError(domain: "PlayerError", code: -1, userInfo: [NSLocalizedDescriptionKey: String(localized: "The player isn’t ready")]) }
         guard let remoteURL = URL(string: subtitle.url) else {
             throw NSError(domain: "PlayerError", code: -2, userInfo: [NSLocalizedDescriptionKey: String(localized: "Invalid subtitle URL")])
         }
@@ -472,8 +472,8 @@ extension PlayerViewModel {
 
         cleanupExternalSubtitleFiles()
         externalSubtitleTempFiles = [localURL]
-        mpv.clearExternalSubtitleTracks()
-        mpv.addExternalSubtitleFile(path: localURL.path, title: subtitle.addonName ?? subtitle.lang.uppercased(), language: subtitle.lang, select: true)
+        engine.clearExternalSubtitleTracks()
+        engine.addExternalSubtitleFile(path: localURL.path, title: subtitle.addonName ?? subtitle.lang.uppercased(), language: subtitle.lang, select: true)
         selectedExternalSubtitleId = subtitle.id
         if remember {
             subtitlesEnabled = true
@@ -496,6 +496,6 @@ extension PlayerViewModel {
             try? FileManager.default.removeItem(at: url)
         }
         externalSubtitleTempFiles.removeAll()
-        mpvController?.clearExternalSubtitleTracks()
+        playbackEngine?.clearExternalSubtitleTracks()
     }
 }

@@ -22,7 +22,7 @@ import Foundation
 import Libmpv
 
 /// What the hidden player needs to open the same file as the player (the Mac's type).
-struct MPVNetworkLoadOptions {
+struct MediaLoadOptions {
     let url: String
     /// `http-header-fields` value ("" for none).
     let headerFields: String
@@ -32,22 +32,9 @@ struct MPVNetworkLoadOptions {
 
 // MARK: - Frame source (software rendering)
 
-final class XRayFrameSource {
-    struct Frame {
-        let time: Double
-        let image: CGImage
-        /// RGBA, top row first.
-        let pixels: [UInt8]
-        let width: Int
-        let height: Int
-    }
-
-    enum Pump {
-        case frame(Frame)
-        case skipped
-        case idle
-        case ended
-    }
+final class XRayFrameSource: XRayFrameReading {
+    typealias Frame = XRayFrame
+    typealias Pump = XRayPump
 
     static let frameWidth = 960
 
@@ -97,7 +84,7 @@ final class XRayFrameSource {
     var isReady: Bool { mpv != nil && renderContext != nil && !isShutDown }
 
     /// Opens the player's file with its headers. Blocking.
-    func load(_ options: MPVNetworkLoadOptions) -> Bool {
+    func load(_ options: MediaLoadOptions) -> Bool {
         guard let mpv, isReady else { return false }
         if loadedURL == options.url { return true }
         loadedURL = nil
@@ -406,10 +393,10 @@ final class XRayController: ObservableObject {
 
 extension StagePlayerSession {
     /// What the hidden player opens: the same address and headers as the player.
-    var xrayLoadOptions: MPVNetworkLoadOptions? {
+    var xrayLoadOptions: MediaLoadOptions? {
         guard let mpv = engine as? StageMPVEngine, let path = mpv.controller.getString("path"), !path.isEmpty else { return nil }
         let headers = mpv.controller.getString("http-header-fields") ?? ""
-        return MPVNetworkLoadOptions(url: path, headerFields: headers, verifyTLS: true, reconnectOptions: "")
+        return MediaLoadOptions(url: path, headerFields: headers, verifyTLS: true, reconnectOptions: "")
     }
 
     /// Starts X-Ray for the loaded file when AI Features and X-Ray are on (mpv only,

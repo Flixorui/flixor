@@ -1,8 +1,8 @@
 // swift-tools-version: 6.1
 //
-// FlixorAether: AetherEngine for the Apple TV app, built as a dynamic framework.
+// FlixorAether: AetherEngine for the Apple TV and Mac apps, built as a dynamic framework.
 //
-// The app also links MPVKit, whose FFmpeg is a set of static libraries inside
+// The apps also link MPVKit, whose FFmpeg is a set of static libraries inside
 // the app executable. AetherEngine linked statically into the same executable
 // would bind its FFmpeg calls to mpv's copy (AetherEngine docs/installation.md,
 // "Holding a second player beside the engine"). Linked into this dynamic
@@ -21,7 +21,7 @@ import PackageDescription
 
 let package = Package(
     name: "FlixorAether",
-    platforms: [.tvOS(.v18), .iOS(.v18), .macOS(.v15)],
+    platforms: [.tvOS(.v18), .iOS(.v18), .macOS("14.4")],
     products: [
         .library(name: "FlixorAether", type: .dynamic, targets: ["FlixorAether"]),
     ],
@@ -30,11 +30,16 @@ let package = Package(
             url: "https://github.com/superuser404notfound/AetherEngine", exact: "7.87.0",
             traits: ["TrueHDObjectAudio", "DTSXObjectAudio", "DolbyVisionStillReshaping", "DolbyVisionFelCurves", "DualLayerDolbyVision"]
         ),
+        // The engine's own FFmpeg, for ForwardFrameReader (Mac). The same requirement as the engine's.
+        .package(url: "https://github.com/superuser404notfound/FFmpegBuild", .upToNextMinor(from: "4.4.0")),
     ],
     targets: [
         .target(
             name: "FlixorAether",
-            dependencies: [.product(name: "AetherEngine", package: "AetherEngine")]
+            dependencies: [
+                .product(name: "AetherEngine", package: "AetherEngine"),
+                .product(name: "AetherFFmpegBuild", package: "FFmpegBuild", condition: .when(platforms: [.macOS])),
+            ]
         ),
     ]
 )

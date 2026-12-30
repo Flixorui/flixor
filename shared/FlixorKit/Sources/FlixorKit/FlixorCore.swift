@@ -292,7 +292,7 @@ public class FlixorCore: ObservableObject {
             return
         }
         let auth = plexAuth
-        #if DEBUG
+        #if DEBUG || FLIXOR_PLAYER_TEST
         if let standIns = debugPlexServers {
             plexPool.configure(home: currentServer, homeConnection: currentConnection, homeService: _plexServer,
                                clientId: config.clientId, cache: cache, fetchServers: { standIns })
@@ -312,7 +312,7 @@ public class FlixorCore: ObservableObject {
         )
     }
 
-    #if DEBUG
+    #if DEBUG || FLIXOR_PLAYER_TEST
     private var debugPlexServers: [PlexServerResource]?
 
     /// Tests: the app's Plex servers become these stand-ins (apps/tvos/scripts/plex-standin.py), the

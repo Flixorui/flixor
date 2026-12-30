@@ -63,7 +63,7 @@ extension PlayerViewModel {
 
     /// Play a given episode of the current series stream (next episode or episode list).
     func playStreamEpisode(season: Int, episode: Int, episodeTitle: String?) {
-        guard sourceKind == .stream, !isResolvingNextEpisode, mpvController?.isShutDown == false else { return }
+        guard sourceKind == .stream, !isResolvingNextEpisode, playbackEngine?.isShutDown == false else { return }
         cancelCountdown()
         cancelAutoSkip()
 
@@ -72,7 +72,7 @@ extension PlayerViewModel {
         streamEngineStatus = .findingNextEpisodeSource(episodeLabel: label)
         // Every outcome leaves this episode (new player, picker or error), so pause
         // and show the loading state while the lookup runs.
-        mpvController?.pause()
+        playbackEngine?.pause()
         isPlaying = false
         isLoading = true
         let task = episodeSourceTask(season: season, episode: episode, episodeTitle: episodeTitle)
@@ -83,7 +83,7 @@ extension PlayerViewModel {
             self.isResolvingNextEpisode = false
             if case .findingNextEpisodeSource = self.streamEngineStatus { self.streamEngineStatus = nil }
             // The user closed the player during the lookup: don't navigate anywhere.
-            guard self.mpvController?.isShutDown == false else { return }
+            guard self.playbackEngine?.isShutDown == false else { return }
 
             // Never leave the spinner up: if the lookup is still going, let the user
             // pick a source for that episode.
@@ -134,7 +134,7 @@ extension PlayerViewModel {
         isResolvingNextEpisode = false
         if case .findingNextEpisodeSource = streamEngineStatus { streamEngineStatus = nil }
         isLoading = false
-        mpvController?.play()
+        playbackEngine?.play()
         isPlaying = true
     }
 

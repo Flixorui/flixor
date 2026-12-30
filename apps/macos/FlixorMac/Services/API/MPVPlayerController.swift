@@ -11,7 +11,7 @@ import AppKit
 import AVFoundation
 import Libmpv
 
-class MPVPlayerController {
+class MPVPlayerController: PlaybackEngine {
     // MARK: - Properties
 
     /// The mpv handle
@@ -29,8 +29,8 @@ class MPVPlayerController {
 
     /// Values mirrored from mpv for main-thread readers.
     private let cacheLock = NSLock()
-    private var cachedTracks: [MPVTrack] = []
-    private var cachedChapters: [MPVChapter] = []
+    private var cachedTracks: [PlayerTrack] = []
+    private var cachedChapters: [PlayerChapter] = []
     private var cachedChapter: Int?
     private var cachedPaused = false
     private var cachedSpeed: Double?
@@ -39,8 +39,8 @@ class MPVPlayerController {
     private var cachedPath: String?
     private var cachedTimePos: Double?
     private var cachedDuration: Double?
-    private var subtitleCueHandler: ((MPVShownSubtitleCue) -> Void)?
-    private var cachedLoadOptions: MPVNetworkLoadOptions?
+    private var subtitleCueHandler: ((ShownSubtitleCue) -> Void)?
+    private var cachedLoadOptions: MediaLoadOptions?
     /// Playback has started (first playback-restart) since the current file began loading.
     private var cachedPlaybackStarted = false
     private var cachedPausedForCache = false
@@ -87,11 +87,11 @@ class MPVPlayerController {
     private var lastPrimaries: String?
     private var isHDRModeActive = false
 
-    /// Callback for property changes
-    var onPropertyChange: ((String, Any?) -> Void)?
+    /// Callback for changed values (main thread)
+    var onChange: ((PlaybackEngineChange) -> Void)?
 
-    /// Callback for events
-    var onEvent: ((String) -> Void)?
+    /// Callback for events (main thread)
+    var onEvent: ((PlaybackEngineEvent) -> Void)?
 
     /// Callback for HDR detection (sig-peak based)
     var onHDRDetected: ((Bool, Double) -> Void)?
@@ -99,7 +99,7 @@ class MPVPlayerController {
     /// Called (main thread) when mpv starts showing a subtitle cue. Set by the
     /// view model to collect recent cues of embedded tracks for cue-based sync.
     /// Leave it nil when cues aren't needed: each cue costs four blocking reads.
-    var onSubtitleCueShown: ((MPVShownSubtitleCue) -> Void)? {
+    var onSubtitleCueShown: ((ShownSubtitleCue) -> Void)? {
         get { withCache { subtitleCueHandler } }
         set { withCache { subtitleCueHandler = newValue } }
     }
@@ -124,6 +124,12 @@ class MPVPlayerController {
             print("⚠️ [MPV] Cleanup in deinit (should have been called explicitly)")
             shutdown()
         }
+    }
+
+    func makeVideoView() -> PlayerVideoHostView {
+        let view = MPVNSView()
+        view.engine = self
+        return view
     }
 
     // MARK: - Setup
@@ -311,13 +317,6 @@ class MPVPlayerController {
         var volume = defaults.playerVolume
         mpv_set_property(mpv, "volume", MPV_FORMAT_DOUBLE, &volume)
 
-        // Apply custom MPV config entries
-        let customEntries = defaults.getEnabledMpvConfigEntries()
-        for entry in customEntries {
-            mpv_set_property_string(mpv, entry.key, entry.value)
-            print("[MPV] Custom config: \(entry.key)=\(entry.value)")
-        }
-
         print("✅ [MPV] User settings applied")
     }
 
@@ -421,11 +420,13 @@ class MPVPlayerController {
 
     // MARK: - Playback Control
 
+    let startsAtPosition = false
+
     /// - Parameter verifyTLS: Verify HTTPS certificates. Pass `false` for Plex
     ///   (custom/self-signed certs). Hosts on the local network are never verified.
     /// - Parameter logLabel: Printed instead of the URL when the URL carries
     ///   credentials (Xtream live streams put the username and password in the path).
-    func loadFile(_ url: String, headers: [String: String]? = nil, verifyTLS: Bool = true, logLabel: String? = nil) {
+    func loadFile(_ url: String, headers: [String: String]?, verifyTLS: Bool, startAt: Double?, logLabel: String?) {
         guard mpv != nil else {
             print("❌ [MPV] Cannot load file: mpv not initialized")
             return
@@ -434,20 +435,14 @@ class MPVPlayerController {
         // Reset HDR state for new file
         resetHDRState()
 
-        // Verifying without a certificate list would reject every server.
-        let shouldVerify = verifyTLS && Self.systemCAFile != nil && !Self.isLocalNetworkURL(url)
-        // verifyTLS == false identifies Plex (see the parameter docs).
-        let reconnect = verifyTLS ? Self.reconnectOptions : Self.plexReconnectOptions
         // HTTP headers (required for some Plex servers and addon streams).
         // Always (re)set the list: mpv keeps `http-header-fields` across files,
         // so loading without headers must clear the previous file's headers.
-        let headerFields = Self.httpHeaderFieldsValue(headers)
+        let loadOptions = Self.loadOptions(url: url, headers: headers, verifyTLS: verifyTLS)
+        let shouldVerify = loadOptions.verifyTLS
         if let headers, !headers.isEmpty {
             print("📺 [MPV] HTTP headers set: \(headers.count) headers")
         }
-        let loadOptions = MPVNetworkLoadOptions(
-            url: url, headerFields: headerFields, verifyTLS: shouldVerify, reconnectOptions: reconnect
-        )
         withCache {
             cachedPath = nil
             cachedLoadOptions = loadOptions
@@ -457,15 +452,27 @@ class MPVPlayerController {
         print("📺 [MPV] Loading file: \(logLabel ?? url)")
         perform { mpv in
             mpv_set_property_string(mpv, "tls-verify", shouldVerify ? "yes" : "no")
-            if mpv_set_property_string(mpv, "stream-lavf-o", reconnect) < 0 {
+            if mpv_set_property_string(mpv, "stream-lavf-o", loadOptions.reconnectOptions) < 0 {
                 mpv_set_property_string(mpv, "stream-lavf-o", Self.basicReconnectOptions)
             }
-            mpv_set_property_string(mpv, "http-header-fields", headerFields)
+            mpv_set_property_string(mpv, "http-header-fields", loadOptions.headerFields)
             let status = mpv_command_string(mpv, "loadfile \"\(url)\" replace")
             if status < 0 {
                 print("❌ [MPV] Failed to load file: \(String(cString: mpv_error_string(status)))")
             }
         }
+    }
+
+    /// How mpv opens `url` (see `loadFile` for the parameters).
+    static func loadOptions(url: String, headers: [String: String]?, verifyTLS: Bool) -> MediaLoadOptions {
+        MediaLoadOptions(
+            url: url,
+            headerFields: httpHeaderFieldsValue(headers),
+            // Verifying without a certificate list would reject every server.
+            verifyTLS: verifyTLS && systemCAFile != nil && !isLocalNetworkURL(url),
+            // verifyTLS == false identifies Plex.
+            reconnectOptions: verifyTLS ? reconnectOptions : plexReconnectOptions
+        )
     }
 
     /// mpv string-list value for `http-header-fields`. Items are separated by
@@ -517,7 +524,7 @@ class MPVPlayerController {
     /// Path or URL of the loaded file, nil until it has loaded.
     var currentPath: String? { withCache { cachedPath } }
 
-    /// Latest `time-pos` from mpv, updated every frame (`onPropertyChange` is throttled).
+    /// Latest `time-pos` from mpv, updated every frame (`onChange` is throttled).
     var currentTimePosition: Double? { withCache { cachedTimePos } }
 
     /// Latest `duration` from mpv, nil before the file reported one.
@@ -525,7 +532,7 @@ class MPVPlayerController {
 
     /// URL and network options of the last `loadFile`, so a second instance (seek-bar
     /// thumbnails) can open the same source the same way.
-    var currentLoadOptions: MPVNetworkLoadOptions? { withCache { cachedLoadOptions } }
+    var currentLoadOptions: MediaLoadOptions? { withCache { cachedLoadOptions } }
 
     /// False while the file is still starting or playback waits for the network:
     /// background loads (thumbnails) must not compete for bandwidth then.
@@ -560,13 +567,13 @@ class MPVPlayerController {
     // MARK: - Track Management
 
     /// All tracks (audio, subtitle, video) of the loaded file, as last reported by mpv.
-    func getTrackList() -> [MPVTrack] {
+    func getTrackList() -> [PlayerTrack] {
         withCache { cachedTracks }
     }
 
     /// Parses mpv's `track-list` node.
-    private static func parseTracks(_ node: mpv_node) -> [MPVTrack] {
-        var tracks: [MPVTrack] = []
+    private static func parseTracks(_ node: mpv_node) -> [PlayerTrack] {
+        var tracks: [PlayerTrack] = []
         guard node.format == MPV_FORMAT_NODE_ARRAY else { return [] }
 
         let list = node.u.list.pointee
@@ -581,7 +588,7 @@ class MPVPlayerController {
             let trackMap = trackNode.u.list.pointee
             let trackCount = Int(trackMap.num)
 
-            var track = MPVTrack()
+            var track = PlayerTrack()
 
             for j in 0..<trackCount {
                 guard let keys = trackMap.keys, let values = trackMap.values else { continue }
@@ -645,12 +652,12 @@ class MPVPlayerController {
     }
 
     /// Get available audio tracks
-    func getAudioTracks() -> [MPVTrack] {
+    func getAudioTracks() -> [PlayerTrack] {
         return getTrackList().filter { $0.type == "audio" }
     }
 
     /// Get available subtitle tracks
-    func getSubtitleTracks() -> [MPVTrack] {
+    func getSubtitleTracks() -> [PlayerTrack] {
         return getTrackList().filter { $0.type == "sub" }
     }
 
@@ -882,7 +889,7 @@ class MPVPlayerController {
                     }
                 }
                 DispatchQueue.main.async { [weak self] in
-                    self?.onPropertyChange?(propertyName, nil)
+                    self?.reportChange(propertyName, nil)
                 }
                 break
             }
@@ -950,7 +957,7 @@ class MPVPlayerController {
                 let playback: Double? = getPropertyIfAvailable("time-pos")
                 let delay = withCache { cachedSubtitleDelay }
                 if let start, let playback {
-                    let shown = MPVShownSubtitleCue(text: text, start: start, end: end, playbackTime: playback, subDelay: delay)
+                    let shown = ShownSubtitleCue(text: text, start: start, end: end, playbackTime: playback, subDelay: delay)
                     DispatchQueue.main.async { [weak self] in
                         self?.onSubtitleCueShown?(shown)
                     }
@@ -968,7 +975,7 @@ class MPVPlayerController {
             }
 
             DispatchQueue.main.async { [weak self] in
-                self?.onPropertyChange?(propertyName, value)
+                self?.reportChange(propertyName, value)
             }
 
         case MPV_EVENT_START_FILE:
@@ -976,7 +983,7 @@ class MPVPlayerController {
             withCache { cachedPlaybackStarted = false }
             forceNextTimePosForward = true
             DispatchQueue.main.async { [weak self] in
-                self?.onEvent?("file-started")
+                self?.onEvent?(.fileStarted)
             }
 
         case MPV_EVENT_FILE_LOADED:
@@ -984,7 +991,7 @@ class MPVPlayerController {
             refreshCachesForLoadedFile()
             forceNextTimePosForward = true
             DispatchQueue.main.async { [weak self] in
-                self?.onEvent?("file-loaded")
+                self?.onEvent?(.fileLoaded)
             }
 
         case MPV_EVENT_END_FILE:
@@ -998,24 +1005,24 @@ class MPVPlayerController {
             //   ERROR -> "file-error"   (network drop, 4xx/5xx, demuxer error)
             //   STOP / QUIT / REDIRECT -> "file-stopped" (a new file replaced this
             //   one, e.g. quality change or source switch, or the player closed)
-            var eventName = "file-ended"
+            var ended = PlaybackEngineEvent.fileEnded
             if let data = event.pointee.data {
                 let endFile = data.assumingMemoryBound(to: mpv_event_end_file.self).pointee
                 switch endFile.reason {
                 case MPV_END_FILE_REASON_EOF:
-                    eventName = "file-ended"
+                    ended = .fileEnded
                 case MPV_END_FILE_REASON_ERROR:
-                    eventName = "file-error"
+                    ended = .fileError
                     if let message = mpv_error_string(endFile.error) {
                         print("❌ [MPV] File ended with error: \(String(cString: message))")
                     }
                 default:
-                    eventName = "file-stopped"
+                    ended = .fileStopped
                 }
             }
-            print("🏁 [MPV] File ended (\(eventName))")
+            print("🏁 [MPV] File ended (\(ended))")
             DispatchQueue.main.async { [weak self] in
-                self?.onEvent?(eventName)
+                self?.onEvent?(ended)
             }
 
         case MPV_EVENT_PLAYBACK_RESTART:
@@ -1029,20 +1036,14 @@ class MPVPlayerController {
             }
             forceNextTimePosForward = true
             DispatchQueue.main.async { [weak self] in
-                self?.onEvent?("playback-restart")
+                self?.onEvent?(.playbackRestart)
             }
 
         case MPV_EVENT_SEEK:
             forceNextTimePosForward = true
-            DispatchQueue.main.async { [weak self] in
-                self?.onEvent?("seek")
-            }
 
         case MPV_EVENT_SHUTDOWN:
             print("🛑 [MPV] Shutdown")
-            DispatchQueue.main.async { [weak self] in
-                self?.onEvent?("shutdown")
-            }
 
         case MPV_EVENT_LOG_MESSAGE:
             let logData = event.pointee.data.assumingMemoryBound(to: mpv_event_log_message.self)
@@ -1063,6 +1064,20 @@ class MPVPlayerController {
         }
     }
 
+    /// Hands a changed mpv property to `onChange`, for the ones the player uses. Main thread.
+    private func reportChange(_ property: String, _ value: Any?) {
+        switch property {
+        case "time-pos": onChange?(.position(value as? Double))
+        case "duration": onChange?(.duration(value as? Double))
+        case "pause": if let paused = value as? Bool { onChange?(.paused(paused)) }
+        case "paused-for-cache": if let buffering = value as? Bool { onChange?(.buffering(buffering)) }
+        case "track-list": onChange?(.tracks)
+        case "volume": if let volume = value as? Double { onChange?(.volume(volume)) }
+        case "mute": if let muted = value as? Bool { onChange?(.muted(muted)) }
+        default: break
+        }
+    }
+
     /// Forwards `time-pos` to the main thread at most every `timePosForwardInterval`.
     /// A skipped value is sent later by a trailing flush, so the last position always
     /// arrives. Event queue only.
@@ -1074,7 +1089,7 @@ class MPVPlayerController {
             timePosForwardPending = false
             lastTimePosForward = now
             DispatchQueue.main.async { [weak self] in
-                self?.onPropertyChange?("time-pos", value)
+                self?.reportChange("time-pos", value)
             }
             return
         }
@@ -1086,7 +1101,7 @@ class MPVPlayerController {
             self.lastTimePosForward = CFAbsoluteTimeGetCurrent()
             let latest = self.withCache { self.cachedTimePos }
             DispatchQueue.main.async { [weak self] in
-                self?.onPropertyChange?("time-pos", latest)
+                self?.reportChange("time-pos", latest)
             }
         }
     }
@@ -1120,7 +1135,7 @@ class MPVPlayerController {
     /// to let go of its layers, so `mpv_terminate_destroy` runs on apiQueue, after every
     /// call queued before it. `completion` runs on the main thread once mpv is gone;
     /// remove the video layers only then.
-    func shutdown(completion: (() -> Void)? = nil) {
+    func shutdown(completion: (() -> Void)?) {
         shutdownLock.lock()
         if isShuttingDown {
             if let completion {
@@ -1145,7 +1160,7 @@ class MPVPlayerController {
         print("🛑 [MPV] Shutting down")
 
         // Clear callbacks
-        onPropertyChange = nil
+        onChange = nil
         onEvent = nil
         onHDRDetected = nil
         onSubtitleCueShown = nil
@@ -1276,7 +1291,7 @@ class MPVPlayerController {
         stats.demuxerCacheDuration = getPropertyDouble("demuxer-cache-duration")
 
         // App metrics (memory usage)
-        stats.appMemoryBytes = getAppMemoryUsage()
+        stats.appMemoryBytes = Self.appMemoryUsage()
 
         return stats
     }
@@ -1315,7 +1330,7 @@ class MPVPlayerController {
     }
 
     /// Get current app memory usage in bytes
-    private func getAppMemoryUsage() -> Int? {
+    static func appMemoryUsage() -> Int? {
         var info = mach_task_basic_info()
         var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size) / 4
         let result = withUnsafeMutablePointer(to: &info) {
@@ -1397,6 +1412,19 @@ class MPVPlayerController {
         setProperty("sub-filter-sdh", value: enabled)
     }
 
+    func changeSubtitleStyle(_ change: SubtitleStyleChange) {
+        switch change {
+        case .fontSize(let size): setSubtitleFontSize(size)
+        case .font(let family): setSubtitleFont(family)
+        case .bold(let bold): setSubtitleBold(bold)
+        case .textColor(let hex): setSubtitleColor(hex)
+        case .borderSize(let size): setSubtitleBorderSize(size)
+        case .borderColor(let hex): setSubtitleBorderColor(hex)
+        case .background(let color, let opacity): setSubtitleBackground(color: color, opacity: opacity)
+        case .position(let position): setSubtitlePosition(position)
+        }
+    }
+
     /// Applies a complete subtitle appearance (size, font, bold, colours, outline, background, position).
     /// Text-based subtitles only: styled ASS/SSA tracks keep their own styles
     /// (mpv's default `sub-ass-override=scale`), bitmap (PGS/VobSub) tracks are images.
@@ -1409,11 +1437,6 @@ class MPVPlayerController {
         setSubtitleBorderColor(appearance.borderColor)
         setSubtitleBackground(color: appearance.backgroundColor, opacity: appearance.backgroundOpacity)
         setSubtitlePosition(appearance.position)
-
-        // Explicit sub-* entries in the user's custom MPV config keep priority
-        for entry in UserDefaults.standard.getEnabledMpvConfigEntries() where entry.key.hasPrefix("sub-") {
-            setString(entry.key, entry.value)
-        }
     }
 
     /// mpv colour string: "#RRGGBB", or "#AARRGGBB" when `alpha` is given (mpv puts alpha FIRST).
@@ -1432,10 +1455,19 @@ class MPVPlayerController {
 
     // MARK: - Aspect / Zoom
 
+    func applyAspect(_ mode: PlayerAspectMode, zoomFactor: Double) {
+        switch mode {
+        case .fit: applyAspect(panscan: 0, zoomFactor: 1, keepAspect: true)
+        case .fill: applyAspect(panscan: 1, zoomFactor: 1, keepAspect: true)
+        case .zoom: applyAspect(panscan: 0, zoomFactor: zoomFactor, keepAspect: true)
+        case .stretch: applyAspect(panscan: 0, zoomFactor: 1, keepAspect: false)
+        }
+    }
+
     /// Applies an aspect mode via mpv: `panscan` (crop to fill), `video-zoom`
     /// (log2 scale), `keepaspect` (off = stretch to the view) and resets
     /// `video-aspect-override` to the file's own aspect ratio.
-    func applyAspect(panscan: Double, zoomFactor: Double, keepAspect: Bool) {
+    private func applyAspect(panscan: Double, zoomFactor: Double, keepAspect: Bool) {
         setProperty("panscan", value: min(1, max(0, panscan)))
         setProperty("video-zoom", value: log2(max(0.1, zoomFactor)))
         setString("keepaspect", keepAspect ? "yes" : "no")
@@ -1469,13 +1501,13 @@ class MPVPlayerController {
     // MARK: - Chapter Navigation
 
     /// Chapters of the loaded file, as last reported by mpv.
-    func getChapters() -> [MPVChapter] {
+    func getChapters() -> [PlayerChapter] {
         withCache { cachedChapters }
     }
 
     /// Parses mpv's `chapter-list` node.
-    private static func parseChapters(_ node: mpv_node) -> [MPVChapter] {
-        var chapters: [MPVChapter] = []
+    private static func parseChapters(_ node: mpv_node) -> [PlayerChapter] {
+        var chapters: [PlayerChapter] = []
         guard node.format == MPV_FORMAT_NODE_ARRAY else { return [] }
 
         let list = node.u.list.pointee
@@ -1490,7 +1522,7 @@ class MPVPlayerController {
             let chapterMap = chapterNode.u.list.pointee
             let chapterCount = Int(chapterMap.num)
 
-            var chapter = MPVChapter(index: i)
+            var chapter = PlayerChapter(index: i)
 
             for j in 0..<chapterCount {
                 guard let keys = chapterMap.keys, let values = chapterMap.values else { continue }
@@ -1577,119 +1609,5 @@ struct ThumbnailInfo: Codable {
         case socket
         case thumbnail
         case overlay_id
-    }
-}
-
-/// How a file was opened (see `MPVPlayerController.loadFile`).
-struct MPVNetworkLoadOptions {
-    let url: String
-    /// `http-header-fields` value ("" for none).
-    let headerFields: String
-    let verifyTLS: Bool
-    /// `stream-lavf-o` reconnect options.
-    let reconnectOptions: String
-
-    /// Entries of the user's custom MPV config that affect how files are fetched.
-    static let networkConfigKeys: Set<String> = ["user-agent", "referrer", "cookies", "cookies-file", "http-proxy", "network-timeout"]
-}
-
-/// MPV track information (audio, subtitle, video)
-struct MPVTrack {
-    var id: Int = 0
-    var type: String = ""
-    var srcId: Int = 0
-    var title: String?
-    var lang: String?
-    var selected: Bool = false
-    var external: Bool = false
-    /// Container "default" flag.
-    var isDefault: Bool = false
-    /// Container "forced" flag (signs/foreign-dialogue-only subtitles).
-    var forced: Bool = false
-    /// Hearing-impaired (SDH) flag, when the container sets it.
-    var hearingImpaired: Bool = false
-    /// Path or URL of an external track (sub-add / sidecar files), nil for embedded tracks.
-    var externalFilename: String?
-
-    /// Display name for the track
-    var displayName: String {
-        if let title = title, !title.isEmpty {
-            return title
-        }
-        if let lang = lang, !lang.isEmpty {
-            return lang.uppercased()
-        }
-        return String(localized: "Track \(id)")
-    }
-}
-
-/// MPV chapter information
-struct MPVChapter: Identifiable {
-    var id: Int { index }
-    var index: Int
-    var title: String?
-    var time: Double = 0
-
-    /// Display name for the chapter
-    var displayName: String {
-        if let title = title, !title.isEmpty {
-            return title
-        }
-        return String(localized: "Chapter \(index + 1)")
-    }
-
-    /// Formatted time string
-    var formattedTime: String {
-        let totalSeconds = Int(time)
-        let hours = totalSeconds / 3600
-        let minutes = (totalSeconds % 3600) / 60
-        let secs = totalSeconds % 60
-
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, secs)
-        } else {
-            return String(format: "%d:%02d", minutes, secs)
-        }
-    }
-}
-
-/// A subtitle cue mpv started showing (from `sub-text` / `sub-start` / `sub-end`).
-/// `start`/`end` are as mpv reports them; `playbackTime` and `subDelay` are
-/// sampled at the same moment so callers can tell which timeline they are in.
-struct MPVShownSubtitleCue {
-    let text: String
-    let start: Double
-    let end: Double?
-    let playbackTime: Double
-    let subDelay: Double
-}
-
-/// Subtitle styling applied to mpv. Colours are "#RRGGBB" hex strings.
-struct SubtitleAppearance: Equatable {
-    var fontSize: Int
-    var fontName: String
-    var bold: Bool
-    var textColor: String
-    var borderSize: Double
-    var borderColor: String
-    var backgroundColor: String
-    /// 0...1; 0 = no background box.
-    var backgroundOpacity: Double
-    /// mpv `sub-pos` (0 = top, 100 = bottom).
-    var position: Int
-
-    /// Current profile's saved appearance.
-    static func fromDefaults(_ defaults: UserDefaults = .standard) -> SubtitleAppearance {
-        SubtitleAppearance(
-            fontSize: defaults.subtitleFontSize,
-            fontName: defaults.subtitleFontName,
-            bold: defaults.subtitleBold,
-            textColor: defaults.subtitleTextColor,
-            borderSize: defaults.subtitleBorderSize,
-            borderColor: defaults.subtitleBorderColor,
-            backgroundColor: defaults.subtitleBackgroundColor,
-            backgroundOpacity: defaults.subtitleBackgroundOpacity,
-            position: defaults.subtitlePosition
-        )
     }
 }

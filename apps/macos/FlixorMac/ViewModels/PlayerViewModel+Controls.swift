@@ -13,16 +13,16 @@ extension PlayerViewModel {
     func togglePlayPause() {
         let progress = duration > 0 ? (currentTime / duration) * 100 : 0
 
-        guard let mpv = mpvController else { return }
+        guard let engine = playbackEngine else { return }
         if isPlaying {
-            mpv.pause()
+            engine.pause()
             isPlaying = false
             stopProgressTracking()
             disableDisplaySleep()
             // Pause Trakt scrobble
             Task { await scrobbler.pauseScrobble(progress: progress) }
         } else {
-            mpv.play()
+            engine.play()
             isPlaying = true
             startProgressTracking()
             enableDisplaySleep()
@@ -35,8 +35,8 @@ extension PlayerViewModel {
     }
 
     func seek(to time: TimeInterval) {
-        guard let mpv = mpvController else { return }
-        mpv.seek(to: time)
+        guard let engine = playbackEngine else { return }
+        engine.seek(to: time)
         print("✅ [MPV] Seeked to \(time)s")
         // One report once seeking settles: held arrow keys seek many times a second.
         // Now Playing is updated on the playback-restart that ends the seek.
@@ -50,19 +50,19 @@ extension PlayerViewModel {
     }
 
     func skip(seconds: TimeInterval) {
-        let position = mpvController?.currentTimePosition ?? currentTime
+        let position = playbackEngine?.currentTimePosition ?? currentTime
         let newTime = max(0, min(duration, position + seconds))
         seek(to: newTime)
     }
 
     func setVolume(_ volume: Float) {
         self.volume = volume
-        mpvController?.setVolume(Double(volume * 100)) // MPV uses 0-100 scale
+        playbackEngine?.setVolume(Double(volume * 100)) // MPV uses 0-100 scale
     }
 
     func toggleMute() {
         isMuted.toggle()
-        mpvController?.setMute(isMuted)
+        playbackEngine?.setMute(isMuted)
     }
 
     // MARK: - Playback Speed
@@ -93,7 +93,7 @@ extension PlayerViewModel {
     /// Hold-to-speed-up: temporarily plays at 2x until `endSpeedBoost()`.
     /// Repeated calls while active are ignored.
     func beginSpeedBoost() {
-        guard !isSpeedBoostActive, mpvController != nil else { return }
+        guard !isSpeedBoostActive, playbackEngine != nil else { return }
         speedBeforeBoost = playbackSpeed
         isSpeedBoostActive = true
         applySpeed(Self.speedBoostRate)
@@ -110,7 +110,7 @@ extension PlayerViewModel {
 
     private func applySpeed(_ speed: Float) {
         playbackSpeed = speed
-        mpvController?.setSpeed(Double(speed))
+        playbackEngine?.setSpeed(Double(speed))
         updateNowPlayingInfo()
     }
 
@@ -144,8 +144,8 @@ extension PlayerViewModel {
     }
 
     private func updatePerformanceStats() {
-        guard let mpv = mpvController else { return }
-        mpv.fetchPerformanceStats { [weak self] stats in
+        guard let engine = playbackEngine else { return }
+        engine.fetchPerformanceStats { [weak self] stats in
             self?.performanceStats = stats
         }
     }
@@ -153,34 +153,34 @@ extension PlayerViewModel {
     // MARK: - Chapter Navigation
 
     func loadChapters() {
-        guard let mpv = mpvController else { return }
-        chapters = mpv.getChapters()
-        currentChapterIndex = mpv.getCurrentChapter()
+        guard let engine = playbackEngine else { return }
+        chapters = engine.getChapters()
+        currentChapterIndex = engine.getCurrentChapter()
         print("📖 [Player] Loaded \(chapters.count) chapters")
     }
 
     func seekToChapter(_ index: Int) {
-        guard let mpv = mpvController, index >= 0, index < chapters.count else { return }
-        mpv.seekToChapter(index)
+        guard let engine = playbackEngine, index >= 0, index < chapters.count else { return }
+        engine.seekToChapter(index)
         currentChapterIndex = index
         print("📖 [Player] Seeking to chapter \(index + 1): \(chapters[index].displayName)")
     }
 
     func previousChapter() {
-        guard let mpv = mpvController else { return }
-        mpv.previousChapter()
+        guard let engine = playbackEngine else { return }
+        engine.previousChapter()
         // Update current chapter index after a short delay
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-            self?.currentChapterIndex = mpv.getCurrentChapter()
+            self?.currentChapterIndex = engine.getCurrentChapter()
         }
     }
 
     func nextChapter() {
-        guard let mpv = mpvController else { return }
-        mpv.nextChapter()
+        guard let engine = playbackEngine else { return }
+        engine.nextChapter()
         // Update current chapter index after a short delay
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-            self?.currentChapterIndex = mpv.getCurrentChapter()
+            self?.currentChapterIndex = engine.getCurrentChapter()
         }
     }
 }

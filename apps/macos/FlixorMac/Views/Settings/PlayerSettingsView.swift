@@ -2,7 +2,7 @@
 //  PlayerSettingsView.swift
 //  FlixorMac
 //
-//  Player and MPV configuration settings
+//  Player settings
 //
 
 import SwiftUI
@@ -28,7 +28,7 @@ struct PlayerSettingsView: View {
     private var hdrEnabledBinding: Binding<Bool> {
         Binding(
             get: { defaults.hdrEnabled },
-            set: { defaults.hdrEnabled = $0 }
+            set: { defaults.hdrEnabled = $0; PlaybackEngineSettingsModel.notifyPlayer() }
         )
     }
 
@@ -39,6 +39,16 @@ struct PlayerSettingsView: View {
             set: { defaults.bufferSize = $0 }
         )
     }
+
+    // Raise quiet audio binding (global, AetherEngine only)
+    private var raiseQuietAudioBinding: Binding<Bool> {
+        Binding(
+            get: { defaults.raiseQuietAudio },
+            set: { defaults.raiseQuietAudio = $0; PlaybackEngineSettingsModel.notifyPlayer() }
+        )
+    }
+
+    private var usesAether: Bool { defaults.playerBackend == .aether }
 
     // Max volume binding (global)
     private var maxVolumeBinding: Binding<Int> {
@@ -52,9 +62,6 @@ struct PlayerSettingsView: View {
     @State private var subtitleTextColor: Color = .white
     @State private var subtitleBorderColor: Color = .black
     @State private var subtitleBackgroundColor: Color = .black
-
-    // MARK: - Navigation State
-    @State private var showMpvConfigView = false
 
     private let bufferOptions = [64, 128, 256, 512, 1024]
     /// Font families offered here and in the player's subtitle panel.
@@ -86,17 +93,19 @@ struct PlayerSettingsView: View {
                     icon: "play.rectangle.fill",
                     iconColor: .blue,
                     title: "Playback Engine",
-                    subtitle: "Plex, Stremio, direct URLs and offline files all play through MPV on macOS",
+                    subtitle: usesAether
+                        ? "Plays everything in Flixor"
+                        : "Chosen by a hidden setting; AetherEngine is the default",
                     showDivider: false
                 ) {
-                    Text("MPV")
+                    Text(verbatim: usesAether ? "AetherEngine" : "MPV")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.secondary)
                 }
             }
 
-            // Player Engine (MPV-specific settings) - GLOBAL
-            SettingsCard(title: "MPV Engine") {
+            // Picture - GLOBAL
+            SettingsCard(title: "Picture") {
                 SettingsRow(
                     icon: "cpu",
                     iconColor: .blue,
@@ -111,11 +120,14 @@ struct PlayerSettingsView: View {
                     icon: "sun.max.fill",
                     iconColor: .yellow,
                     title: "HDR / Dolby Vision",
-                    subtitle: "Enable high dynamic range playback",
+                    subtitle: usesAether && !AetherPlaybackEngine.canTurnOffHDR
+                        ? "Always on for this macOS version. Turning it off needs macOS 26 or later"
+                        : "Enable high dynamic range playback",
                     showDivider: false
                 ) {
-                    Toggle("", isOn: hdrEnabledBinding)
+                    Toggle("", isOn: usesAether && !AetherPlaybackEngine.canTurnOffHDR ? .constant(true) : hdrEnabledBinding)
                         .labelsHidden()
+                        .disabled(usesAether && !AetherPlaybackEngine.canTurnOffHDR)
                 }
             }
 
@@ -164,15 +176,29 @@ struct PlayerSettingsView: View {
 
             // Volume - GLOBAL
             SettingsCard(title: "Volume") {
-                SettingsRow(
-                    icon: "speaker.wave.3.fill",
-                    iconColor: .green,
-                    title: "Max Volume",
-                    subtitle: "Allow volume boost beyond 100%",
-                    showDivider: false
-                ) {
-                    Stepper("\(defaults.maxVolume)%", value: maxVolumeBinding, in: 100...300, step: 25)
-                        .frame(width: 100)
+                if usesAether {
+                    SettingsRow(
+                        icon: "speaker.wave.3.fill",
+                        iconColor: .green,
+                        title: "Raise Quiet Audio",
+                        subtitle: "Brings quiet films up to a normal level. Dolby Atmos plays as regular surround while this is on",
+                        showDivider: false
+                    ) {
+                        Toggle("", isOn: raiseQuietAudioBinding)
+                            .labelsHidden()
+                            .accessibilityLabel("Raise quiet audio")
+                    }
+                } else {
+                    SettingsRow(
+                        icon: "speaker.wave.3.fill",
+                        iconColor: .green,
+                        title: "Max Volume",
+                        subtitle: "Allow volume boost beyond 100%",
+                        showDivider: false
+                    ) {
+                        Stepper("\(defaults.maxVolume)%", value: maxVolumeBinding, in: 100...300, step: 25)
+                            .frame(width: 100)
+                    }
                 }
             }
 
@@ -502,23 +528,6 @@ struct PlayerSettingsView: View {
                 }
             }
 
-            // Advanced MPV Config
-            SettingsCard(title: "Advanced") {
-                Button(action: { showMpvConfigView = true }) {
-                    SettingsRow(
-                        icon: "terminal",
-                        iconColor: .gray,
-                        title: "MPV Configuration",
-                        subtitle: "Custom MPV properties and presets",
-                        showChevron: true,
-                        showDivider: false
-                    ) {
-                        EmptyView()
-                    }
-                }
-                .buttonStyle(.plain)
-            }
-
             // Reset button
             HStack {
                 Spacer()
@@ -530,9 +539,6 @@ struct PlayerSettingsView: View {
                 .foregroundStyle(.secondary)
             }
             .padding(.top, DS.Space.s8)
-        }
-        .sheet(isPresented: $showMpvConfigView) {
-            MpvConfigView()
         }
         .onAppear {
             engineSettings.reload()

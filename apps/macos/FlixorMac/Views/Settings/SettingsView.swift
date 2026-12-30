@@ -875,40 +875,6 @@ private struct SidebarSettingsView: View {
     }
 }
 
-// MARK: - General Settings Content
-
-private struct GeneralSettingsContent: View {
-    var body: some View {
-        SettingsGroupCard {
-            VStack(spacing: 0) {
-                SettingsRow(
-                    icon: "play.rectangle.fill",
-                    iconColor: .blue,
-                    title: "Playback Engine",
-                    showDivider: false
-                ) {
-                    Text("MPV")
-                        .font(.flixor(.callout, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-            }
-        }
-
-        VStack(alignment: .leading, spacing: DS.Space.s8) {
-            Label("MPV is required on macOS for Plex, offline files, direct URL playback, custom headers, and Stremio streams.", systemImage: "checkmark.circle.fill")
-                .font(.flixor(.footnote))
-                .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, DS.Space.s4)
-        .padding(.top, DS.Space.s8)
-
-        Text("Playback engine selection is no longer configurable on macOS.")
-            .font(.flixor(.caption))
-            .foregroundStyle(.secondary)
-            .padding(.top, DS.Space.s4)
-    }
-}
-
 // MARK: - Trakt Settings Content
 
 private struct TraktSettingsContent: View {
@@ -1291,6 +1257,10 @@ private struct AcknowledgementsSheet: View {
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
+                    Text(verbatim: ThirdPartyNotices.aetherEngine)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(DS.Space.s16)
@@ -1389,13 +1359,6 @@ struct StatusCard: View {
     }
 }
 
-// Keep old GeneralSettingsView for backward compatibility
-struct GeneralSettingsView: View {
-    var body: some View {
-        GeneralSettingsContent()
-    }
-}
-
 // Keep old TraktSettingsView for backward compatibility
 struct TraktSettingsView: View {
     var body: some View {
@@ -1419,6 +1382,10 @@ struct SettingsView_Previews: PreviewProvider {
 // MARK: - Third-party notices
 
 enum ThirdPartyNotices {
+    /// AetherEngine, its FFmpeg and its optional parts (the file is shared with the Apple TV app).
+    static let aetherEngine = Bundle.main.url(forResource: "AetherEngine-Licences", withExtension: "txt")
+        .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+
     /// Full licence texts for the navigation icons in Assets.xcassets/NavIcons.
     static let iconLicenses = """
     Phosphor Icons (https://phosphoricons.com)

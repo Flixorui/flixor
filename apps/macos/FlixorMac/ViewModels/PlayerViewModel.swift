@@ -23,7 +23,7 @@ class PlayerViewModel: ObservableObject {
     @Published var isPlaying = false
     /// Playback position, updated about 4 times a second. Not published: views that
     /// show it observe `playbackClock`. For the exact position use
-    /// `mpvController?.currentTimePosition`.
+    /// `playbackEngine?.currentTimePosition`.
     var currentTime: TimeInterval = 0 {
         didSet {
             if playbackClock.time != currentTime { playbackClock.time = currentTime }
@@ -56,8 +56,8 @@ class PlayerViewModel: ObservableObject {
     }
 
     // MPV Track info (audio/subtitle)
-    @Published var availableAudioTracks: [MPVTrack] = []
-    @Published var availableSubtitleTracks: [MPVTrack] = []
+    @Published var availableAudioTracks: [PlayerTrack] = []
+    @Published var availableSubtitleTracks: [PlayerTrack] = []
     @Published var availableExternalSubtitleOptions: [StremioSubtitleCandidate] = []
     @Published var availableStremioSources: [StremioPlayableStream] = []
     @Published var currentAudioTrackId: Int? = nil
@@ -82,7 +82,7 @@ class PlayerViewModel: ObservableObject {
     var performanceStatsTimer: Timer?
 
     // Chapter navigation
-    @Published var chapters: [MPVChapter] = [] {
+    @Published var chapters: [PlayerChapter] = [] {
         didSet { invalidateNextEpisodeTrigger() }
     }
     @Published var currentChapterIndex: Int?
@@ -189,7 +189,7 @@ class PlayerViewModel: ObservableObject {
 
     // Playback metadata
     private(set) var item: MediaItem
-    @Published var mpvController: MPVPlayerController?
+    @Published var playbackEngine: PlaybackEngine?
     @Published var thumbnailGenerator: MPVThumbnailGenerator?
     /// X-Ray (who's in each scene) for the playing title; nil when off or unavailable.
     @Published var xray: XRayController?
@@ -287,6 +287,9 @@ class PlayerViewModel: ObservableObject {
     func start() {
         guard !hasStarted else { return }
         hasStarted = true
+        #if FLIXOR_PLAYER_TEST
+        PlayerTestHarness.viewModel = self
+        #endif
         setupPlayer()
         setupNowPlayingInfo()
     }
@@ -353,7 +356,7 @@ class PlayerViewModel: ObservableObject {
     /// Setup player for offline file playback
     private func setupOfflinePlayer(filePath: String) {
         // Use MPV backend for offline playback (better file format support)
-        setupMPVController()
+        setupPlaybackEngine()
 
         // Build file URL
         let fileUrl = filePath.hasPrefix("file://") ? filePath : "file://\(filePath)"
@@ -363,29 +366,21 @@ class PlayerViewModel: ObservableObject {
 
         // Wait for MPV to initialize before loading (view must be in window first)
         Task { @MainActor in
-            guard let mpvController = self.mpvController else {
+            guard let engine = self.playbackEngine else {
                 print("❌ [Player] MPV controller not available for offline playback")
-                self.error = String(localized: "MPV controller not initialized")
+                self.error = String(localized: "The player isn’t ready")
                 return
             }
 
-            // Wait for MPV to be initialized (view must be in window first)
-            var waitCount = 0
-            let maxWaitCount = 50 // 5 seconds max
-            while !mpvController.isInitialized && waitCount < maxWaitCount {
-                print("⏳ [Player] Waiting for MPV initialization for offline file... (\(waitCount)/\(maxWaitCount))")
-                try? await Task.sleep(nanoseconds: 100_000_000) // 100ms
-                waitCount += 1
-            }
-
-            guard mpvController.isInitialized else {
+            // The engine is ready once its view is in a window
+            guard await engine.waitUntilInitialized() else {
                 print("❌ [Player] MPV failed to initialize for offline playback (timeout)")
-                self.error = String(localized: "MPV failed to initialize")
+                self.error = String(localized: "The player couldn’t start")
                 return
             }
 
             print("🎬 [Player] MPV initialized, loading offline file: \(fileUrl)")
-            mpvController.loadFile(fileUrl, headers: nil)
+            engine.loadFile(fileUrl, headers: nil, startAt: startPosition)
 
             // Start progress tracking
             self.startProgressTracking()
@@ -424,7 +419,7 @@ class PlayerViewModel: ObservableObject {
             case .plex:
                 await fetchServerResumeOffset()
                 print("🎬 [Player] Using MPV backend for Plex playback")
-                setupMPVController()
+                setupPlaybackEngine()
                 await loadStreamURL()
             case .offline:
                 guard let offlineFilePath else { return }
@@ -432,7 +427,7 @@ class PlayerViewModel: ObservableObject {
                 setupOfflinePlayer(filePath: offlineFilePath)
             case .stream:
                 print("🎬 [Player] Using MPV backend for direct stream playback")
-                setupMPVController()
+                setupPlaybackEngine()
                 if let streamPlaybackItem {
                     await loadExternalStream(streamPlaybackItem)
                 }
@@ -440,50 +435,38 @@ class PlayerViewModel: ObservableObject {
         }
     }
 
-    private func setupMPVController() {
-        let controller = MPVPlayerController()
+    private func setupPlaybackEngine() {
+        let controller = UserDefaults.standard.playerBackend.makeEngine()
 
         // Setup property change callback
         // The controller calls back on the main thread (time-pos about 4 times a second).
-        controller.onPropertyChange = { [weak self] property, value in
+        controller.onChange = { [weak self] change in
             Self.runOnMain { [weak self] in
                 guard let self = self else { return }
-                switch property {
-                case "time-pos":
-                    if let time = value as? Double {
-                        self.currentTime = time
-                        // Check for markers whenever time updates
-                        self.updateCurrentMarker()
-                        // Update next episode countdown
-                        self.updateNextEpisodeCountdown()
-                    }
-                case "duration":
-                    if let dur = value as? Double {
-                        self.duration = dur
-                        // Apply initial seek after duration is available (for MPV)
-                        self.applyInitialSeekIfNeeded()
-                    }
-                case "pause":
-                    if let paused = value as? Bool {
-                        self.isPlaying = !paused
-                    }
-                case "track-list":
-                    // Tracks mpv added or reselected (external subtitles, selection)
+                switch change {
+                case .position(let time):
+                    guard let time else { return }
+                    self.currentTime = time
+                    // Check for markers whenever time updates
+                    self.updateCurrentMarker()
+                    // Update next episode countdown
+                    self.updateNextEpisodeCountdown()
+                case .duration(let duration):
+                    guard let duration else { return }
+                    self.duration = duration
+                    // Apply initial seek after duration is available
+                    self.applyInitialSeekIfNeeded()
+                case .paused(let paused):
+                    self.isPlaying = !paused
+                case .tracks:
+                    // Tracks the engine added or reselected (external subtitles, selection)
                     self.refreshTrackListsFromEngine()
-                case "paused-for-cache":
-                    if let buffering = value as? Bool {
-                        self.handleStreamBuffering(buffering)
-                    }
-                case "volume":
-                    if let vol = value as? Double {
-                        self.volume = Float(vol / 100.0)
-                    }
-                case "mute":
-                    if let muted = value as? Bool {
-                        self.isMuted = muted
-                    }
-                default:
-                    break
+                case .buffering(let buffering):
+                    self.handleStreamBuffering(buffering)
+                case .volume(let volume):
+                    self.volume = Float(volume / 100.0)
+                case .muted(let muted):
+                    self.isMuted = muted
                 }
             }
         }
@@ -494,10 +477,10 @@ class PlayerViewModel: ObservableObject {
                 guard let self = self else { return }
                 print("🎯 [Player] MPV event: \(event)")
                 switch event {
-                case "file-started":
+                case .fileStarted:
                     print("📺 [Player] MPV file started")
                     self.fileStartTime = Date()
-                case "file-loaded":
+                case .fileLoaded:
                     print("✅ [Player] MPV file loaded")
                     self.isLoading = false
                     self.applyInitialSeekIfNeeded()
@@ -518,15 +501,15 @@ class PlayerViewModel: ObservableObject {
                         }
                     }
                     // Notify thumbnail generator (no previews for full discs)
-                    if let path = self.mpvController?.currentPath {
+                    if let path = self.playbackEngine?.currentPath {
                         if self.sourceKind == .stream, self.isDiscSource(uri: self.streamPlaybackItem?.uri) {
                             self.thumbnailGenerator?.disableForCurrentFile()
                         } else {
-                            self.thumbnailGenerator?.onVideoLoaded(url: path)
+                            self.thumbnailGenerator?.onVideoLoaded(url: path, plexTitle: self.plexThumbnailTitle)
                         }
                     }
                     self.startXRayIfNeeded()
-                case "playback-restart":
+                case .playbackRestart:
                     print("▶️ [Player] MPV playback started")
                     self.streamLoadWatchdog?.cancel()
                     self.streamLoadWatchdog = nil
@@ -537,11 +520,11 @@ class PlayerViewModel: ObservableObject {
                     self.startTraktScrobble()
                     // Also follows every seek: the position is current again.
                     self.updateNowPlayingInfo()
-                case "file-ended", "file-error":
-                    // "file-error" = mpv reported MPV_END_FILE_REASON_ERROR.
+                case .fileEnded, .fileError:
+                    // .fileError: the engine reported a failure.
                     // An end within 3s of start is also treated as a load failure,
                     // since some broken URLs end with EOF instead of an error.
-                    let isError = event == "file-error"
+                    let isError = event == .fileError
                     let failedEarly: Bool = {
                         guard let startTime = self.fileStartTime else { return isError }
                         return Date().timeIntervalSince(startTime) < 3.0
@@ -561,21 +544,18 @@ class PlayerViewModel: ObservableObject {
                     print("✅ [Player] MPV playback finished")
                     self.directPlayRetryCount = 0  // Reset counter on successful playback
                     self.handlePlaybackEnd()
-                case "file-stopped":
+                case .fileStopped:
                     // Replaced by another file (quality/source change) or player closed:
                     // never a completion, never a failure.
-                    break
-                default:
-                    print("ℹ️ [Player] MPV event (unhandled): \(event)")
                     break
                 }
             }
         }
 
-        self.mpvController = controller
+        self.playbackEngine = controller
 
         // Initialize thumbnail generator
-        let generator = MPVThumbnailGenerator(mpvController: controller)
+        let generator = MPVThumbnailGenerator(playbackEngine: controller)
         self.thumbnailGenerator = generator
 
         print("✅ [Player] MPV controller initialized with thumbnail support")
@@ -589,6 +569,18 @@ class PlayerViewModel: ObservableObject {
         } else {
             Task { @MainActor in body() }
         }
+    }
+
+    /// Where the server's own seek-bar pictures of this title are.
+    private var plexThumbnailTitle: PlexThumbnailTitle? {
+        #if FLIXOR_PLAYER_TEST
+        if let server = UserDefaults.standard.string(forKey: "testIndexServer") {
+            return PlexThumbnailTitle(baseURL: server, token: "test", ratingKey: "1", mediaIndex: 0)
+        }
+        #endif
+        guard sourceKind == .plex, let plexBaseUrl, let plexToken else { return nil }
+        return PlexThumbnailTitle(baseURL: plexBaseUrl, token: plexToken,
+                                  ratingKey: item.id.replacingOccurrences(of: "plex:", with: ""), mediaIndex: item.mediaIndex ?? 0)
     }
 
     // MARK: - Stop Playback
@@ -613,7 +605,7 @@ class PlayerViewModel: ObservableObject {
         clearNowPlayingInfo()
 
         // Shutdown MPV completely to stop rendering
-        mpvController?.shutdown()
+        playbackEngine?.shutdown()
         // And the seek-bar thumbnail instance with its connection
         thumbnailGenerator?.shutdown()
         stopXRay()
@@ -648,10 +640,10 @@ class PlayerViewModel: ObservableObject {
 
             // MPV shutdown already called in stopPlayback(), just release the controller
             // Shutdown is idempotent, so it's safe to call again if not already shut down
-            if let controller = self.mpvController, !controller.isShutDown {
+            if let controller = self.playbackEngine, !controller.isShutDown {
                 controller.shutdown()
             }
-            self.mpvController = nil
+            self.playbackEngine = nil
             self.thumbnailGenerator = nil
 
             self.stopProgressTracking()

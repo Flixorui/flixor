@@ -18,7 +18,7 @@ struct SeekBarMarksModel: Equatable {
     let segments: [Segment]
     let ticks: [Double]
 
-    init(markers: [PlayerMarker], chapters: [MPVChapter], duration: TimeInterval) {
+    init(markers: [PlayerMarker], chapters: [PlayerChapter], duration: TimeInterval) {
         guard duration > 0 else {
             segments = []
             ticks = []

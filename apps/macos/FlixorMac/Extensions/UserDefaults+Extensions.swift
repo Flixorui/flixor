@@ -835,9 +835,6 @@ extension UserDefaults {
         static let subtitleBackgroundColor = "subtitleBackgroundColor"
         static let subtitleBackgroundOpacity = "subtitleBackgroundOpacity"
 
-        // Custom MPV Config (Profile-Scoped)
-        static let mpvConfigEntries = "mpvConfigEntries"
-        static let mpvConfigPresets = "mpvConfigPresets"
     }
 
     // MARK: MPV Core Settings (Global - hardware/device specific)
@@ -983,59 +980,6 @@ extension UserDefaults {
         set { set(newValue, forKey: profileKey(PlayerKeys.subtitleBackgroundOpacity)) }
     }
 
-    // MARK: Custom MPV Config (Profile-Scoped)
-
-    /// Get custom MPV config entries
-    func getMpvConfigEntries() -> [MpvConfigEntry] {
-        guard let data = data(forKey: profileKey(PlayerKeys.mpvConfigEntries)) else { return [] }
-        return (try? JSONDecoder().decode([MpvConfigEntry].self, from: data)) ?? []
-    }
-
-    /// Save custom MPV config entries
-    func setMpvConfigEntries(_ entries: [MpvConfigEntry]) {
-        guard let data = try? JSONEncoder().encode(entries) else { return }
-        set(data, forKey: profileKey(PlayerKeys.mpvConfigEntries))
-    }
-
-    /// Get enabled MPV config entries only
-    func getEnabledMpvConfigEntries() -> [MpvConfigEntry] {
-        return getMpvConfigEntries().filter { $0.isEnabled }
-    }
-
-    /// Get saved MPV presets
-    func getMpvPresets() -> [MpvPreset] {
-        guard let data = data(forKey: profileKey(PlayerKeys.mpvConfigPresets)) else { return [] }
-        return (try? JSONDecoder().decode([MpvPreset].self, from: data)) ?? []
-    }
-
-    /// Save MPV presets
-    func setMpvPresets(_ presets: [MpvPreset]) {
-        guard let data = try? JSONEncoder().encode(presets) else { return }
-        set(data, forKey: profileKey(PlayerKeys.mpvConfigPresets))
-    }
-
-    /// Save current config entries as a preset
-    func saveMpvPreset(name: String) {
-        var presets = getMpvPresets()
-        presets.removeAll { $0.name == name }
-        let preset = MpvPreset(name: name, entries: getMpvConfigEntries(), createdAt: Date())
-        presets.append(preset)
-        setMpvPresets(presets)
-    }
-
-    /// Load a preset by name
-    func loadMpvPreset(name: String) {
-        guard let preset = getMpvPresets().first(where: { $0.name == name }) else { return }
-        setMpvConfigEntries(preset.entries)
-    }
-
-    /// Delete a preset by name
-    func deleteMpvPreset(name: String) {
-        var presets = getMpvPresets()
-        presets.removeAll { $0.name == name }
-        setMpvPresets(presets)
-    }
-
     // MARK: Reset Player Settings
 
     func resetPlayerSettings() {
@@ -1045,6 +989,7 @@ extension UserDefaults {
         seekTimeSmall = 10
         seekTimeLarge = 30
         maxVolume = 100
+        raiseQuietAudio = false
         playerVolume = 100.0
         defaultPlaybackSpeed = 1.0
         skipIntroAutomatically = true
@@ -1062,6 +1007,5 @@ extension UserDefaults {
         subtitleBorderColor = "#000000"
         subtitleBackgroundColor = "#000000"
         subtitleBackgroundOpacity = 0.0
-        setMpvConfigEntries([])
     }
 }

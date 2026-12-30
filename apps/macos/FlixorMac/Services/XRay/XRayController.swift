@@ -81,7 +81,12 @@ final class XRayController: ObservableObject {
                 return
             }
             print("🎭 [XRay] face references for \(refs.count) of \(cast.count)")
-            let analyzer = XRayAnalyzer(castRefs: refs, untimed: wholeFile) { [weak self] delivery in
+            var makeSource: (() -> XRayFrameReading)?
+            if let engine = player?.playbackEngine as? AetherPlaybackEngine {
+                let untimed = wholeFile
+                makeSource = { [weak engine] in AetherXRaySource(engine: engine, untimed: untimed) }
+            }
+            let analyzer = XRayAnalyzer(castRefs: refs, untimed: wholeFile, makeSource: makeSource) { [weak self] delivery in
                 Task { @MainActor in self?.receive(delivery) }
             }
             self.analyzer = analyzer
@@ -113,7 +118,7 @@ final class XRayController: ObservableObject {
         let playhead = player.currentTime
         updateCurrent(at: playhead)
 
-        let controller = player.mpvController
+        let controller = player.playbackEngine
         let canLoad = controller?.allowsBackgroundNetworkLoads ?? false
         var target = timeline.firstUncovered(from: playhead)
         if target == nil, wholeFile { target = timeline.firstUncovered(from: 0) }
